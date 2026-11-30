@@ -30,6 +30,8 @@ What a receipt proves / does not prove, how it works, time semantics, privacy (T
 ## Settings
 Language (English, Español), opt-in receipt list, advanced: choose among the built-in calendars/explorers and M, with the banner "Custom endpoints change who sees your activity." and one-click restore. Nothing is persisted except the receipt list when the user turns it on.
 
+When the receipt list is redrawn, keyboard focus follows the same receipt row if it still has a unique identity, even if its position changes (FR-14). After removing a receipt, focus returns to the receipt section heading.
+
 ## Mandatory copy (SPEC section 11)
 Present verbatim in `src/ui/strings.ts` and asserted by `tests/unit/ui.test.ts`.
 **Open (UT-1):** a usability test with 3-5 non-technical people has not been done; the wording is unreviewed by non-technical readers.
