@@ -1,5 +1,9 @@
 # Unaltered
 
+<a href="https://djshellshoxxx.github.io/circuitdriftlabs/"><img src="src/assets/cdl-mark.svg" alt="Circuit Drift Labs" width="48" height="48"></a>
+
+[Explore Circuit Drift Labs](https://djshellshoxxx.github.io/circuitdriftlabs/) · [Project index](https://djshellshoxxx.github.io/circuitdriftlabs/#projects)
+
 Unaltered is a **software artwork** and an experimental client-side file fingerprinting and timestamp tool. This descriptor
 does not change its functions, MIT licence, risks, acceptance criteria, or applicable maintainer, hosting and legal obligations.
 

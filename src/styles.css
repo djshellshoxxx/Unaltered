@@ -4,7 +4,7 @@
   --muted: #4a5160;
   --line: #c9ced8;
   --card: #f5f7fa;
-  --primary: #0b5cd5;
+  --primary: #a33412;
   --primary-fg: #ffffff;
   --ok-bg: #e4f5e8;
   --ok-fg: #0b5a22;
@@ -18,13 +18,13 @@
 }
 @media (prefers-color-scheme: dark) {
   :root {
-    --bg: #12141a;
-    --fg: #eef0f5;
-    --muted: #b4bbc9;
+    --bg: #0E1116;
+    --fg: #E6E8EC;
+    --muted: #A8B2BC;
     --line: #3b4252;
-    --card: #1b1f29;
-    --primary: #7db1ff;
-    --primary-fg: #0a1020;
+    --card: #171B22;
+    --primary: #4FB6C4;
+    --primary-fg: #0E1116;
     --ok-bg: #123320;
     --ok-fg: #9ae6b0;
     --warn-bg: #3a2c08;
@@ -385,3 +385,11 @@ html[lang="es"] .intro-es { display:block; }
 
 /* WCAG 2.2 touch-target acceptance for explanatory links at narrow viewports. */
 .site-guide a { display:inline-flex; align-items:center; min-height:44px; padding:.45rem .15rem; }
+
+/* Circuit Drift Labs: local brand asset, keyboard-visible home link. */
+.cdl-home { display: inline-flex; align-items: center; gap: .65rem; min-height: 44px; max-width: 100%; padding: .35rem .65rem; border: 1px solid #4FB6C4; border-radius: 4px; background: #171B22; color: #E6E8EC; font: 600 .875rem/1.4 system-ui, sans-serif; text-decoration: none; overflow-wrap: anywhere; }
+.cdl-home img, .cdl-home svg { flex: 0 0 32px; width: 32px; height: 32px; }
+.cdl-home:hover { color: #fff; border-color: #E8532A; }
+.cdl-home:focus-visible { outline: 3px solid #4FB6C4; outline-offset: 3px; }
+.cdl-network { margin: 0 auto; padding: 1rem; max-width: 100%; }
+@media print { .cdl-home { color: #111; background: #fff; border-color: #555; } }
