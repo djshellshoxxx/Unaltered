@@ -582,7 +582,7 @@ test.describe('platform behaviour', () => {
     await page.getByLabel('bob.btc.calendar.opentimestamps.org').uncheck();
     await page.getByLabel('finney.calendar.eternitywall.com').uncheck();
     await page.getByLabel('Calendars that must accept (minimum 1)').fill('1');
-    await page.getByLabel('Calendars that must accept (minimum 1)').dispatchEvent('change');
+    await page.getByLabel('Calendars that must accept (minimum 1)').press('Tab');
     await expect(page.getByText('Custom endpoints change who sees your activity.')).toBeVisible();
     await page.goto('/index.html#stamp');
     await page.setInputFiles('#stamp-file', { name: 'n.txt', mimeType: 'text/plain', buffer: NOTE });
