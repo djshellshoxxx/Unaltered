@@ -82,8 +82,10 @@ Still open:
   root-matching alone proves nothing. A failing canary is also not proof of an outage (a pruned commitment fails the same way).
 - [ ] **Native evidence** for a never-settling Blob read in Chromium, Firefox and WebKit (only models so far), and the
   Firefox/WebKit error types for unreadable files.
-- [ ] **QR limits in ARCHIVAL_QR_PROTOCOL.md are inconsistent:** 4096 frames × 2873 payload bytes is about 11.2 MiB,
-  below the stated 16 MiB receipt cap. Reconcile the documented limits.
+- [x] **QR limits in ARCHIVAL_QR_PROTOCOL.md are inconsistent:** 4096 frames × 2873 payload bytes is about 11.2 MiB,
+  below the stated 16 MiB receipt cap. Reconcile the documented limits. (Verified 2026-12-03: the doc's "Resource bounds"
+  section already states 4096 × 2873 = 11,767,808 bytes and the 16 MiB header ceiling is not transport capacity; this
+  matches `src/core/archive/frames.ts` (MAX_FRAMES 4096, MAX_QR_BYTES 2953, HEADER 80, MAX_RECEIPT 16 MiB). No number changed.)
 - [ ] **Review the rest of the PR backlog:** #77/#78 doc edits, #65, and #71's remaining commits (see the ledger).
   Another session is integrating #50, #52, #56–#58, #63, #65, #70, #72 and #73.
 
