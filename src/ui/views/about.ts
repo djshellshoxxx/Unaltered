@@ -69,6 +69,7 @@ export function mountAbout(root: HTMLElement): void {
     localNodeInstructions(),
     el('h3', {}, t('about.keep.title')),
     el('p', {}, t('copy.keep')),
+    el('p', { class: 'muted' }, t('about.format.body')),
     el('h3', {}, t('about.phish.title')),
     el('p', {}, t('about.phish.body')),
   );

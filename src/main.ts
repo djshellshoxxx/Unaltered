@@ -66,6 +66,9 @@ function start(): void {
     set('nav-verify', 'nav.verify');
     set('nav-about', 'nav.about');
     set('nav-settings', 'nav.settings');
+    for (const v of ['stamp', 'verify', 'about', 'settings'] as const) {
+      document.getElementById(`nav-${v}`)?.setAttribute('title', t(`nav.hint.${v}`));
+    }
     set('skip', 'nav.skip');
     set('footer-cdl', 'footer.cdl');
     set('footer-version-label', 'footer.version');
