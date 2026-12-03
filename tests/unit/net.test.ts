@@ -6,6 +6,9 @@ import { netFetch } from '../../src/core/net/fetch';
 import { bin, routerFetch, text } from '../helpers/chain';
 
 const projectWing = 'https://djshellshoxxx.github.io/circuitdriftlabs/development/crypto-libertarian/';
+const projectHome = 'https://djshellshoxxx.github.io/circuitdriftlabs/';
+// SVG namespace identifier: an XML name, never fetched.
+const svgNamespace = 'http://www.w3.org/2000/svg';
 
 describe('core/net (SPEC 9)', () => {
   const ok = routerFetch(() => text('hi'));
@@ -86,8 +89,9 @@ describe('architecture guards', () => {
   it('no third-party origins are referenced outside the allowlist (SR-2)', () => {
     const urls = src.flatMap((f) => referencedUrls(f, readFileSync(f, 'utf8')).map((u) => [f, u] as const));
     const allowedPrefixes = ['http://ns.adobe.com/', 'https://github.com/', 'https://opentimestamps.org', 'https://pypi.org/', 'https://bitcoin.org/', 'https://docs.github.com', 'http://localhost', 'https://${', 'https://x', 'https://evil.example'];
-    // Permit this exact static project link only in the HTML template, not in scripts or styles.
-    const bad = urls.filter(([file, u]) => !(file === 'src/index.html' && u === projectWing) &&
+    // Permit these exact static project links and the SVG namespace only in the HTML template, not in scripts or styles.
+    const htmlOnly = new Set([projectWing, projectHome, svgNamespace]);
+    const bad = urls.filter(([file, u]) => !(file === 'src/index.html' && htmlOnly.has(u)) &&
       !allowedPrefixes.some((p) => u.startsWith(p)) && ![...ALLOWED_HOSTS].some((h) => u.startsWith(`https://${h}`)));
     expect(bad).toEqual([]);
   });
