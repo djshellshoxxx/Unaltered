@@ -75,7 +75,7 @@ Still open:
   set `UNALTERED_QR_PYTHON`, so `qr-independent.spec.ts` runs on every commit. Without the decoder it skips.
 - [ ] **Human QR evidence:** print on at least 2 real printers and recover with at least 2 phone cameras and a flatbed
   scanner. Also measure scan-worker robustness in Firefox and WebKit.
-- [ ] **Small refactor:** export `symbolCandidates` from `qr-decode.ts` so the worker's near-copy `hasSymbolLikeArea` can go.
+- [x] **Small refactor:** export `symbolCandidates` from `qr-decode.ts` so the worker's near-copy `hasSymbolLikeArea` can go.
 - [ ] **Native Spanish review** of the new `upgrade.liveness.*` strings.
 - [ ] **Canary binding (optional hardening).** The canary is bound to the recorded Bitcoin height only. Binding Bob and
   Finney to their recorded Merkle roots as well would be stricter. A calendar reply does not carry its commitment, so
