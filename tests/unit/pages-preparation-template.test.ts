@@ -204,7 +204,7 @@ it('accepts a future exact template installation in an isolated fixture tree and
 it('allows only reviewed official full-SHA action contracts and no credential override', () => {
   const reviewed: Record<string, string> = {
     'actions/checkout': '3d3c42e5aac5ba805825da76410c181273ba90b1',
-    'actions/setup-node': '949feb2413d6458794dcd2491c4babbbce0c15c1',
+    'actions/setup-node': '8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce',
     'actions/upload-artifact': 'cf430e030ddbb5b0abf93d22962f4752f3646cd9',
     'actions/upload-pages-artifact': 'fc324d3547104276b827a68afc52ff2a11cc49c9',
     'actions/deploy-pages': '368f82528645a54fb793d4d04e342629a3f51346',
