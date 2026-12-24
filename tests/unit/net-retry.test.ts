@@ -51,6 +51,40 @@ describe('netFetchRetry', () => {
     });
   }
 
+  /** A reply whose connection drops after the status and the first body bytes have arrived. */
+  const cutOff = (status: number): Response => {
+    let sent = false;
+    return new Response(new ReadableStream<Uint8Array>({
+      pull: (c) => (sent ? c.error(new TypeError('terminated')) : (sent = true, c.enqueue(Uint8Array.of(1, 2, 3)))),
+    }), { status });
+  };
+
+  for (const status of [400, 404, 429]) {
+    it(`keeps ${status} as the answer when its body breaks off, without a second request`, async () => {
+      const { fetchImpl, inits } = scripted(() => cutOff(status));
+      expect(await netFetchRetry(URL_A, {}, { fetchImpl })).toEqual({ status, bytes: new Uint8Array(0) });
+      expect(inits).toHaveLength(1);
+    });
+  }
+
+  it('never passes off a successful reply that breaks off as complete', async () => {
+    const twice = scripted(() => cutOff(200));
+    await expect(netFetchRetry(URL_A, {}, { fetchImpl: twice.fetchImpl })).rejects.toMatchObject({ code: 'NET_FAILED' });
+    expect(twice.inits).toHaveLength(2);
+    const once = scripted(() => cutOff(200), () => text('ok'));
+    expect(new TextDecoder().decode((await netFetchRetry(URL_A, {}, { fetchImpl: once.fetchImpl })).bytes)).toBe('ok');
+  });
+
+  it('still reports a timeout or a cancellation that ends the body of a refused request', async () => {
+    const stalled = ((_u: unknown, i: RequestInit) => Promise.resolve(new Response(new ReadableStream<Uint8Array>({
+      start: (c) => i.signal!.addEventListener('abort', () => c.error(new Error('stopped')), { once: true }),
+    }), { status: 429 }))) as typeof fetch;
+    await expect(netFetchRetry(URL_A, {}, { fetchImpl: stalled, timeoutMs: 30 })).rejects.toMatchObject({ code: 'NET_TIMEOUT' });
+    const ac = new AbortController();
+    setTimeout(() => ac.abort(), 20);
+    await expect(netFetchRetry(URL_A, { signal: ac.signal }, { fetchImpl: stalled })).rejects.toMatchObject({ code: 'ABORTED' });
+  });
+
   it('never repeats a blocked, oversized or invalid request', async () => {
     const { fetchImpl, inits } = scripted(() => text('x'.repeat(50)));
     await expect(netFetchRetry('https://evil.example/', {}, { fetchImpl })).rejects.toMatchObject({ code: 'NET_BLOCKED' });

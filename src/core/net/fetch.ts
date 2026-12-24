@@ -110,8 +110,13 @@ export async function netFetch(rawUrl: string, req: NetRequest = {}, overrides: 
     if (req.headers) init.headers = req.headers;
     if (req.body) init.body = req.body as BodyInit;
     res = await f(url.href, init);
-    const bytes = await readCapped(res, policy.maxBytes);
-    return { status: res.status, bytes };
+    const { status, ok } = res;
+    const bytes = await readCapped(res, policy.maxBytes).catch((e: unknown) => {
+      // A refusal is an answer even when its body breaks off: callers act on the status, and a 4xx must not be repeated.
+      if (ok || e instanceof UnalteredError || signal.aborted) throw e;
+      return new Uint8Array(0);
+    });
+    return { status, bytes };
   } catch (e) {
     if (e instanceof UnalteredError) throw e;
     if (req.signal?.aborted) throw new UnalteredError('ABORTED', 'Cancelled.');
