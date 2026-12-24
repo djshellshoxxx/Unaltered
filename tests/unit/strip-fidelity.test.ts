@@ -81,6 +81,17 @@ describe('JPEG variants real encoders write', () => {
     expect(r.removed).toEqual(['Other application data (APP14)']);
   });
 
+  it('keeps a first JFIF header that stands after the frame header: decoders still take the colours from it', () => {
+    const late = (jpeg: Uint8Array): Uint8Array => {
+      const dht = jpeg.findIndex((b, i) => b === 0xff && jpeg[i + 1] === 0xc4);
+      return concat(jpeg.subarray(0, dht), JFIF, jpeg.subarray(dht));
+    };
+    const JFIF = segment(0xe0, concat(new TextEncoder().encode('JFIF\0'), Uint8Array.of(1, 1, 0, 0, 1, 0, 1, 0, 0)));
+    expect(cleanJpeg(late(JPEG_ADOBE_RGB))).toMatchObject({ kind: 'cleaned', output: late(JPEG_ADOBE_RGB), removed: [] });
+    // A second one still goes.
+    expect(cleanJpeg(late(JPEG_RESTART))).toMatchObject({ kind: 'cleaned', output: JPEG_RESTART, removed: ['Extra JFIF header'] });
+  });
+
   it('keeps the last of several Adobe headers, as decoders do', () => {
     const ycc = text('Adobe\0d\0\0\0\0\x01');
     expect(ycc).toHaveLength(12);

@@ -7,7 +7,7 @@ import { join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { deflateSync } from 'node:zlib';
 import { expect, test, type Page } from '@playwright/test';
-import { concat, groupHex } from '../../src/core/bytes';
+import { concat, fromHex, groupHex } from '../../src/core/bytes';
 import { stripMetadata } from '../../src/core/strip';
 import { chunk, exifPayload } from '../helpers/images';
 import { afterSoi, JPEG_ADOBE_RGB, JPEG_CMYK, JPEG_PROGRESSIVE, JPEG_RESTART, segment, withFillBytes } from '../helpers/jpeg-fixtures';
@@ -218,6 +218,10 @@ test('pictures decode to the same pixels before and after cleaning', async ({ pa
   }
 });
 
+// Little-endian TIFF blocks written out by hand: orientation 6 only in the Exif directory, and orientation 6 then 1.
+const CAMERA_DIRECTORY_TURNED = fromHex('49492a0008000000' + '0100' + '6987040001000000' + '1a000000' + '00000000' + '0100' + '1201030001000000' + '06000000' + '00000000');
+const TWO_VALUES_TURNED_FIRST = fromHex('49492a0008000000' + '0200' + '1201030001000000' + '06000000' + '1201030001000000' + '01000000' + '00000000');
+
 test('a cleaned picture that displays differently is always reported as such', async ({ page, browserName }) => {
   const primaries = (...n: number[]): Uint8Array => chunk('cHRM', concat(...n.map(be32)));
   const turned = exifPayload({ orientation: 6 });
@@ -233,6 +237,8 @@ test('a cleaned picture that displays differently is always reported as such', a
     ['turned PNG, then a second block', 'image/png', png(8, 2, 3, exif(turned), exif(upright)), 'rotation'],
     ['turned JPEG, then a second block', 'image/jpeg', afterSoi(JPEG_RESTART, segment(0xe1, turned), segment(0xe1, upright)), 'rotation'],
     ['turned JPEG with a non-zero padding byte', 'image/jpeg', afterSoi(JPEG_RESTART, segment(0xe1, concat(text('Exif\0'), Uint8Array.of(0xff), turned.subarray(6)))), 'rotation'],
+    ['JPEG turned only by the camera directory', 'image/jpeg', afterSoi(JPEG_RESTART, segment(0xe1, concat(text('Exif\0\0'), CAMERA_DIRECTORY_TURNED))), 'rotation'],
+    ['JPEG with a second, upright value', 'image/jpeg', afterSoi(JPEG_RESTART, segment(0xe1, concat(text('Exif\0\0'), TWO_VALUES_TURNED_FIRST))), 'rotation'],
   ];
   await page.goto('/index.html');
   for (const [label, type, picture, change] of cases) {

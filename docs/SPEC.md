@@ -270,11 +270,11 @@ At no step does the file, its name, or its metadata cross the network.
 **Report:** fixed labels for what was removed, never values. For EXIF the kinds of identifying data are named (`EXIF_KINDS`: GPS location, camera make or model, serial number, date and time, software name, embedded thumbnail). That inspection is read-only and never affects the outcome or the output. `colorProfileRemoved` is set when an ICC profile, or PNG colour space data that is not sRGB's (8.2), was dropped, because colours can then shift.
 
 ### 8.1 JPEG
-Keep: SOI, DQT, DHT, SOF0-SOF15 (excluding DHT/JPG/DAC marker codes), DRI, SOS and its entropy-coded data, RSTn, EOI, APP0 only if it is a valid JFIF header, APP14 "Adobe" (needed for correct colour transform; the last one before the first scan, reduced to its 12 defined bytes).
+Keep: SOI, DQT, DHT, SOF0-SOF15 (excluding DHT/JPG/DAC marker codes), DRI, SOS and its entropy-coded data, RSTn, EOI, APP0 only if it is a valid JFIF header (the first one before the first scan), APP14 "Adobe" (needed for correct colour transform; the last one before the first scan, reduced to its 12 defined bytes).
 Drop: APP1 (EXIF, XMP, including embedded thumbnails and MakerNotes), APP2 (ICC and MPF: **default drop**, see open question Q3), APP3-APP13 (including Photoshop IRB/IPTC in APP13), APP15, COM, and **any bytes after EOI** (can hide appended data or secondary images).
 Fill bytes (0xFF) before any marker, including restart markers, are dropped. Every scan needs a DQT before it, except in lossless files (SOF3), which have none.
 Self-check: re-parse output and assert only allowlisted markers remain.
-Orientation: removing EXIF Orientation can change how the image displays. If the original has Orientation other than 1, the UI MUST warn and offer to proceed. If a file holds several EXIF blocks, one with an Orientation other than 1 is enough. A lossy re-encode path is a possible later option, not v0.1. **[Q4]**
+Orientation: removing EXIF Orientation can change how the image displays. If the original has Orientation other than 1, the UI MUST warn and offer to proceed. If a file states it several times (blocks, the main and Exif directories, repeated entries), one value other than 1 is enough. A lossy re-encode path is a possible later option, not v0.1. **[Q4]**
 
 ### 8.2 PNG
 Keep: signature, IHDR, PLTE, tRNS, IDAT, IEND, and sRGB (rendering intent).

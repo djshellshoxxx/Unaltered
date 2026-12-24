@@ -24,11 +24,13 @@ interface Directory {
   tags: Map<number, number>;
   complete: boolean;
   next: number;
+  orientation: number | undefined;
 }
 
 /**
- * The orientation to report once another block says `next`. A file should hold one block, and which of several a viewer
- * applies is not defined, so a rotation counts wherever it is: a needless warning is better than a missing one.
+ * The orientation to report once another block, directory or entry says `next`. A file should state it once, and which of
+ * several a viewer applies is not defined, so a rotation counts wherever it is: a needless warning is better than a
+ * missing one.
  */
 export const mergeOrientation = (seen: number | undefined, next: number | undefined): number | undefined =>
   seen === undefined || seen === 1 ? next ?? seen : seen;
@@ -43,11 +45,17 @@ export function inspectExif(tiff: Uint8Array): ExifInfo {
 
   const directory = (at: number): Directory => {
     const tags = new Map<number, number>();
-    if (at + 2 > n) return { tags, complete: false, next: 0 };
+    let orientation: number | undefined;
+    if (at + 2 > n) return { tags, complete: false, next: 0, orientation };
     const end = at + 2 + 12 * dv.getUint16(at, le);
     let entry = at + 2;
-    for (; entry < end && entry + 12 <= n; entry += 12) tags.set(dv.getUint16(entry, le), entry + 8);
-    return { tags, complete: entry === end, next: entry === end && end + 4 <= n ? dv.getUint32(end, le) : 0 };
+    for (; entry < end && entry + 12 <= n; entry += 12) {
+      const tag = dv.getUint16(entry, le);
+      tags.set(tag, entry + 8);
+      const value = dv.getUint16(entry + 8, le);
+      if (tag === 0x0112 && value >= 1 && value <= 8) orientation = mergeOrientation(orientation, value);
+    }
+    return { tags, complete: entry === end, next: entry === end && end + 4 <= n ? dv.getUint32(end, le) : 0, orientation };
   };
   const main = directory(dv.getUint32(4, le));
   const linked = (tag: number): Directory | null => {
@@ -69,7 +77,6 @@ export function inspectExif(tiff: Uint8Array): ExifInfo {
     'including embedded thumbnail': has(thumbnail, 0x0201, 0x0111), // JPEG or uncompressed preview
   };
   const kinds = EXIF_KINDS.filter((kind) => found[kind]);
-  const field = main.tags.get(0x0112);
-  const orientation = field === undefined ? 0 : dv.getUint16(field, le);
-  return orientation >= 1 && orientation <= 8 ? { orientation, kinds } : { kinds };
+  const orientation = mergeOrientation(main.orientation, exif?.orientation); // Chromium looks in both
+  return orientation === undefined ? { kinds } : { orientation, kinds };
 }

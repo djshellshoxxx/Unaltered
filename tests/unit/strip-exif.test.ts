@@ -75,6 +75,13 @@ describe('EXIF kinds', () => {
     expect(inspectExif(tiff({ main: [[0x8825, 0xfff0]] })).kinds).toEqual(['including GPS location']);
   });
 
+  it('counts a rotation in the camera directory and one of several values, which Chromium applies too', () => {
+    expect(inspectExif(tiff({ exif: [[0x0112, 6]] })).orientation).toBe(6);
+    expect(inspectExif(tiff({ main: [[0x0112, 1]], exif: [[0x0112, 8]] })).orientation).toBe(8);
+    for (const values of [[6, 1], [1, 6], [0, 6], [6, 9]]) expect(inspectExif(tiff({ main: values.map((v) => [0x0112, v] as const) })).orientation, String(values)).toBe(6);
+    expect(inspectExif(tiff({ main: [[0x0112, 1]], thumbnail: [[0x0112, 6]] })).orientation).toBe(1);
+  });
+
   it('returns only orientations a viewer applies', () => {
     for (let value = 1; value <= 8; value++) expect(inspectExif(tiff({ main: [[0x0112, value]] })).orientation).toBe(value);
     for (const value of [0, 9, 0xffff]) expect(inspectExif(tiff({ main: [[0x0112, value]] }))).not.toHaveProperty('orientation');

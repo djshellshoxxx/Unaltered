@@ -365,6 +365,12 @@ describe('cli clean', () => {
     expect(text.out).toContain('apart from how its colours may be displayed');
   });
 
+  it('says what stays in a cleaned recording and in a cleaned picture', async () => {
+    const d = tmp();
+    expect((await cli(['clean', put(d, 'a.wav', makeWav()), join(d, 'a2.wav')])).out).toContain('encoder details inside the audio data remain');
+    expect((await cli(['clean', put(d, 'p.jpg', makeJpeg()), join(d, 'p2.jpg')])).out).toContain('camera sensor patterns remain');
+  });
+
   it('claims no colour profile removal for other APP2 data', async () => {
     const d = tmp();
     const plain = makeJpeg();

@@ -269,7 +269,9 @@ export async function cleanCommand(args: readonly string[], io: CliIO, signal?: 
   const notes: string[] = [];
   if (outcome.orientation !== undefined && outcome.orientation !== 1) notes.push('The original was stored rotated; the cleaned copy may be displayed differently.');
   if (colorProfileRemoved) notes.push('Colour information was removed; colours may look different.');
-  notes.push(`Only hidden metadata is removed. What the picture or recording itself shows or says is unchanged${colorProfileRemoved ? ', apart from how its colours may be displayed' : ''}.`);
+  notes.push(outcome.format === 'wav' || outcome.format === 'mp3'
+    ? 'Only hidden metadata is removed. The sound, any watermark in it and encoder details inside the audio data remain.'
+    : `Only hidden metadata is removed. What the picture shows${colorProfileRemoved ? ', apart from how its colours may be displayed,' : ''} and camera sensor patterns remain.`);
   if (parsed.json) {
     io.out(JSON.stringify({ format: 'UNALTERED-CLEAN/1', status: 'CLEANED', type: outcome.format, output: out, sha256: digest, bytes: data.length, removed, orientation: outcome.orientation ?? null, colorProfileRemoved, notes }, null, 2) + '\n');
   } else {
