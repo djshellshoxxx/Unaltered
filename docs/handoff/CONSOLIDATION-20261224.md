@@ -33,8 +33,8 @@ independent human audit.
 
 - **Verification:** the block header is saved in the verification report, and a receipt can later be checked against that
   report without a network. One set of explorer lookups serves a whole batch. A transient failure is retried once.
-- **Command line:** `stamp`, `upgrade`, `clean`, `batch` and `verify-offline`, with documented exit codes; wrapper scripts in
-  the packages.
+- **Command line:** new `stamp`, `upgrade` and `clean`; `batch` and `verify-offline` extended; documented exit codes; wrapper
+  scripts in the packages.
 - **Web app:** batch upgrade, batch report export and retry, offline header check, receipt ZIP download, complete Spanish
   texts for core messages, focus and phone-width fixes.
 - **Cleaning:** runs in a worker; every colour or rotation change it causes is reported; ordinary encoder output that was
@@ -64,4 +64,3 @@ Not done, and not claimed:
 3. Receipts with a RIPEMD-160 step (some old calendars) are refused. Accepting them needs a decision record under SR-12.
 4. Whether cleaning may keep colour information (an ICC profile or `cICP` chunk) on request. Today it is always removed and
    the change is reported.
-5. The hash worker's licence banner costs about 5.7 KiB of the 150 KiB page budget. Moving it changes a licence check.

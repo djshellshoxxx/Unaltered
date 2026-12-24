@@ -82,6 +82,25 @@ describe('EXIF kinds', () => {
     expect(inspectExif(tiff({ main: [[0x0112, 1]], thumbnail: [[0x0112, 6]] })).orientation).toBe(1);
   });
 
+  it('follows every link to a camera or location directory, as Chromium does, but not without a bound', () => {
+    const base = tiff({ main: [[0x8769, 0], [0x8769, 0], [0x8825, 0], [0x8825, 0]], exif: [[0x0112, 6], [0x9003]], gps: [[0], [2]] });
+    const dv = new DataView(base.buffer);
+    const link = (i: number): number => MAIN + 2 + 12 * i + 8;
+    const [exifAt, gpsAt] = [dv.getUint32(link(4), true), dv.getUint32(link(5), true)];
+    for (const [i, at] of [exifAt, 0xfff0, gpsAt, exifAt, 0xfff0, exifAt].entries()) dv.setUint32(link(i), at, true); // the good one is not the last
+    expect(inspectExif(base)).toEqual({ orientation: 6, kinds: ['including GPS location', 'including date and time'] });
+
+    // 65,000 links to directories of 65,000 entries each would take minutes.
+    const many = new Uint8Array(2_000_000);
+    many.set([0x49, 0x49, 42, 0, 8, 0, 0, 0, 0xe8, 0xfd]);
+    const view = new DataView(many.buffer);
+    for (let i = 0; i < 65_000; i++) { view.setUint16(10 + 12 * i, 0x8769, true); view.setUint32(18 + 12 * i, 800_000 + 2 * i, true); }
+    for (let at = 800_000; at < 1_000_000; at += 2) view.setUint16(at, 65_000, true);
+    const start = performance.now();
+    inspectExif(many);
+    expect(performance.now() - start).toBeLessThan(2_000);
+  });
+
   it('returns only orientations a viewer applies', () => {
     for (let value = 1; value <= 8; value++) expect(inspectExif(tiff({ main: [[0x0112, value]] })).orientation).toBe(value);
     for (const value of [0, 9, 0xffff]) expect(inspectExif(tiff({ main: [[0x0112, value]] }))).not.toHaveProperty('orientation');

@@ -80,4 +80,20 @@ describe('Stamp removal keyboard focus', () => {
     await vi.waitFor(() => expect(card.querySelector('.digest')).not.toBeNull());
     expect(doc.activeElement).toBe(strip());
   });
+  it('does not move someone from Cancel onto the cleaning choice when processing ends', async () => {
+    const card = await add('photo.jpg', makeJpeg() as BlobPart);
+    vi.mocked(hashBlob).mockClear();
+    let finish!: () => void;
+    vi.mocked(hashBlob).mockImplementationOnce(() => new Promise((resolve) => { finish = () => resolve({ digest: new Uint8Array(32), hex: '1'.repeat(64), bytes: 3 }); }));
+    const strip = card.querySelector('[data-key="strip"]')!;
+    strip.focus();
+    strip.checked = false;
+    strip.dispatch('change');
+    await vi.waitFor(() => expect(hashBlob).toHaveBeenCalledOnce());
+    // A key press meant for Cancel must not switch cleaning and start again.
+    card.all().find((node) => node.tagName === 'BUTTON' && node.textContent === t('common.cancel'))!.focus();
+    finish();
+    await vi.waitFor(() => expect(card.querySelector('.digest')).not.toBeNull());
+    expect(doc.activeElement).toBe(root.querySelector('#stamp-file'));
+  });
 });

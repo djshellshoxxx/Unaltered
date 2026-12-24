@@ -208,7 +208,10 @@ const bitcoinClaims = (proof: DetachedProof): string[] =>
 export interface UpgradeResult {
   ots: Uint8Array;
   changed: boolean;
-  /** A Bitcoin claim (block and commitment) that the input lacked. False when only a pending entry was dropped. Not verified. */
+  /**
+   * A Bitcoin claim (block height and Merkle root) that the input lacked; not verified. False when only a pending entry was
+   * dropped, or when a further path leads to a block the receipt already named.
+   */
   bitcoinAdded: boolean;
   status: ProofStatus;
   /** Pending calendars that are not on the allowlist and so were not contacted. */

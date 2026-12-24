@@ -352,7 +352,7 @@ export function mountStamp(root: HTMLElement): StampView {
     // Cancel/cleaning controls may disappear during a transition. Never leave focus on a detached control or move it
     // to an unrelated row action that happens to occupy the same position.
     // The cleaning choice comes back after processing, so its focus waits at the card.
-    if (hadFocus && !it.card.contains(document.activeElement)) (it.toggled ? it.card : root.querySelector<HTMLElement>('#stamp-file'))?.focus();
+    if (hadFocus && !it.card.contains(document.activeElement)) (it.toggled && it.busy ? it.card : root.querySelector<HTMLElement>('#stamp-file'))?.focus();
     if (!it.busy && it.toggled) {
       it.toggled = false;
       if (document.activeElement === it.card) it.card.querySelector<HTMLElement>('[data-key="strip"]')?.focus();
