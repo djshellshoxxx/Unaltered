@@ -5,12 +5,12 @@ import { isAbort, safeMessage, UnalteredError } from '../../core/errors';
 import { hashBlob, type HashResult } from '../../core/hash/hasher';
 import { calendarsOf, MAX_STAMP_FILES, stampBatch, type CalendarResult } from '../../core/ots/calendar';
 import { MIME, detectBlob, stripMetadata, type FileKind, type StripOutcome } from '../../core/strip';
-import { announce, copyText, dropZone, el, formatBytes, setChildren } from '../dom';
+import { announce, copyText, dropZone, el, flash, formatBytes, setChildren } from '../dom';
 import { cleanedName, downloadLink, receiptName, revokeAll, revokeOwner } from '../download';
 import { stampConfigFromSettings } from '../state';
 import { coreText } from '../core-text';
 import { uniqueNames } from '../../core/reports/stored-zip';
-import { addReceipt, isEnabled } from '../store';
+import { addReceipt, isEnabled, loadReceipts } from '../store';
 import { t } from '../strings';
 import { bundleButton, MAX_BUNDLE_BYTES, saveZip, tooLargeToBundle, uniqueCopyName } from './stamp-bundle';
 
@@ -63,6 +63,14 @@ const MAX_CONCURRENT_FILES = 2;
 export interface StampView {
   /** Re-renders every visible string in the current language from the retained state; never restarts work. */
   relabel(): void;
+  /** Brings the save-to-list row of cards already drawn in line with what Settings changed since. */
+  refreshSaveRows(): void;
+}
+
+// Without this the browser drops unsaved receipts on reload or navigation and says nothing.
+function holdPage(e: BeforeUnloadEvent): void {
+  e.preventDefault();
+  e.returnValue = true; // older browsers ignore preventDefault here
 }
 
 export function mountStamp(root: HTMLElement): StampView {
@@ -88,7 +96,7 @@ export function mountStamp(root: HTMLElement): StampView {
   const bulk = el('div', { class: 'bulk' });
   const zipNotice = el('div', { class: 'zip-notice' });
   const actions = el('div', { class: 'actions' });
-  const result = el('div', { class: 'stamp-result', 'aria-live': 'polite' });
+  const result = el('div', { class: 'stamp-result', 'aria-live': 'polite', tabindex: -1 });
 
   function cleanedOf(it: Item): Extract<StripOutcome, { kind: 'cleaned' }> | null {
     return it.outcome && it.outcome.kind === 'cleaned' ? it.outcome : null;
@@ -103,6 +111,15 @@ export function mountStamp(root: HTMLElement): StampView {
       return true;
     }
     return it.ackHidden;
+  }
+
+  // A receipt exists only in memory until it is downloaded.
+  const unsaved = (it: Item): boolean => !!it.proof && !it.downloadedReceipt;
+  const mayDiscard = (it: Item): boolean => !unsaved(it) || confirm(t('stamp.confirmDiscard'));
+  // Listening only while something can be lost: a permanent listener costs the back/forward cache.
+  function guardUnsaved(): void {
+    if (items.some(unsaved)) window.addEventListener('beforeunload', holdPage);
+    else window.removeEventListener('beforeunload', holdPage);
   }
 
   const receiptFor = (it: Item): string => receiptName(it.copyName ?? it.file.name);
@@ -258,7 +275,13 @@ export function mountStamp(root: HTMLElement): StampView {
           'label',
           { class: 'check' },
           el('input', { type: 'checkbox', 'data-key': 'strip', checked: it.strip, disabled: stamping, onchange: (e: Event) => {
-            it.strip = (e.target as HTMLInputElement).checked;
+            const box = e.target as HTMLInputElement;
+            // Processing the file again discards its receipt.
+            if (!mayDiscard(it)) {
+              box.checked = it.strip;
+              return;
+            }
+            it.strip = box.checked;
             it.toggled = document.activeElement === e.target;
             enqueue(it);
           } }),
@@ -300,6 +323,7 @@ export function mountStamp(root: HTMLElement): StampView {
           'div',
           { class: 'notice warn' },
           el('p', {}, pdf ? t('stamp.pdfWarn') : isImage(it.kind) ? t(it.strip ? 'stamp.stripUnsupportedWarn' : 'stamp.stripOffWarn') : t('stamp.unsupportedWarn')),
+          it.outcome?.kind === 'unsupported' ? el('p', {}, coreText(it.outcome.reason)) : null,
           el(
             'label',
             { class: 'check' },
@@ -318,7 +342,7 @@ export function mountStamp(root: HTMLElement): StampView {
           { class: 'fingerprint' },
           el('span', { class: 'label' }, t('stamp.fingerprint')),
           el('code', { class: 'digest', 'aria-label': t('stamp.fingerprintAria') }, groupHex(hex)),
-          el('button', { type: 'button', class: 'button small', onclick: async (e: Event) => flash(e.target as HTMLElement, (await copyText(hex)) ? t('common.copied') : t('common.copyFailed')) }, t('common.copy')),
+          el('button', { type: 'button', class: 'button small', onclick: async (e: Event) => flash(e.target as HTMLElement, (await copyText(hex)) ? t('common.copied') : t('common.copyFailed'), root) }, t('common.copy')),
         ),
       );
     }
@@ -333,11 +357,16 @@ export function mountStamp(root: HTMLElement): StampView {
       }
       it.certificate.view.relabel();
       const name = receiptFor(it);
+      const link = downloadLink(t('stamp.downloadReceipt', { name }), name, it.proof, 'application/octet-stream', () => {
+        it.downloadedReceipt = true;
+        guardUnsaved();
+      }, { owner: it, key: 'receipt' });
+      link.setAttribute('data-key', 'receipt');
       kids.push(
         el(
           'div',
           { class: 'notice ok' },
-          downloadLink(t('stamp.downloadReceipt', { name }), name, it.proof, 'application/octet-stream', () => (it.downloadedReceipt = true), { owner: it, key: 'receipt' }),
+          link,
           el('p', { class: 'muted' }, t('stamp.receiptName')),
           it.certificate.view.root,
           shareRow(it),
@@ -360,14 +389,13 @@ export function mountStamp(root: HTMLElement): StampView {
   }
 
   function shareRow(it: Item): Node | null {
-    if (!it.hash) return null;
-    const hex = it.hash.hex;
-    const base = location.protocol === 'file:' ? '' : `${location.origin}${location.pathname}`;
-    const link = `${base}#h=${hex}`;
+    // A page opened from disk has no address that another person could open.
+    if (!it.hash || location.protocol === 'file:') return null;
+    const link = `${location.origin}${location.pathname}#h=${it.hash.hex}`;
     return el(
       'div',
       { class: 'share' },
-      el('button', { type: 'button', class: 'button small', onclick: async (e: Event) => flash(e.target as HTMLElement, (await copyText(link)) ? t('common.copied') : t('common.copyFailed')) }, t('stamp.copyLink')),
+      el('button', { type: 'button', class: 'button small', onclick: async (e: Event) => flash(e.target as HTMLElement, (await copyText(link)) ? t('common.copied') : t('common.copyFailed'), root) }, t('stamp.copyLink')),
       el('span', { class: 'muted' }, ' ', t('stamp.linkNote')),
     );
   }
@@ -406,13 +434,6 @@ export function mountStamp(root: HTMLElement): StampView {
     );
   }
 
-  function flash(target: HTMLElement, msg: string): void {
-    announce(msg, root);
-    const old = target.textContent;
-    target.textContent = msg;
-    setTimeout(() => (target.textContent = old), 1500);
-  }
-
   function drop(it: Item): void {
     revokeOwner(it);
     zipError = null;
@@ -429,9 +450,9 @@ export function mountStamp(root: HTMLElement): StampView {
 
   function removeAll(): void {
     if (stamping) return;
-    // Receipts exist only in memory, and this button sits next to the one that saves them.
-    const unsaved = items.filter((i) => i.proof && !i.downloadedReceipt).length;
-    if (unsaved > 0 && !confirm(t('stamp.confirmRemoveAll', { n: unsaved }))) return;
+    // This button sits next to the one that saves the receipts.
+    const n = items.filter(unsaved).length;
+    if (n > 0 && !confirm(t('stamp.confirmRemoveAll', { n }))) return;
     // Empty the queue first so that aborting a running file cannot start a waiting one.
     pending.length = 0;
     for (const it of items.slice()) {
@@ -496,7 +517,7 @@ export function mountStamp(root: HTMLElement): StampView {
   }
 
   function remove(it: Item): void {
-    if (stamping || !items.includes(it)) return;
+    if (stamping || !items.includes(it) || !mayDiscard(it)) return;
     const hadFocus = it.card.contains(document.activeElement);
     it.abort.abort();
     if (it.queued) pending.splice(pending.indexOf(it), 1);
@@ -546,14 +567,17 @@ export function mountStamp(root: HTMLElement): StampView {
     refreshActions();
   }
 
-  async function createReceipt(): Promise<void> {
+  async function createReceipt(byPointer: boolean): Promise<void> {
     // Files that already have a receipt keep it: the user may have downloaded it.
     const submitted = items.filter((i) => !i.proof);
     if (stamping || submitted.length === 0 || !submitted.every(ready)) return;
+    // The pressed button is about to be disabled, which would drop focus to the page (WCAG 2.4.3).
+    let held = actions.contains(document.activeElement);
     stamping = true;
     stampError = null;
     lastCalendars = null;
     stampAbort = new AbortController();
+    if (held) result.focus({ preventScroll: true });
     refreshActions();
     items.forEach(refreshItem);
     try {
@@ -569,11 +593,22 @@ export function mountStamp(root: HTMLElement): StampView {
         lastCalendars = calendarsOf(e) ?? null;
       }
     }
+    held ||= actions.contains(document.activeElement); // the user may have gone to Cancel
     stamping = false;
     stampAbort = null;
     if (selectionError === 'stamp.batchBusy') selectionError = null;
     items.forEach(refreshItem);
     refreshActions();
+    // A new receipt exists only here, so the next key press should reach it; without one, the start button again.
+    const target = submitted[0]!.card.querySelector<HTMLElement>('[data-key="receipt"]') ?? actions.querySelector<HTMLElement>('.primary');
+    // Someone who clicked sees where they are, and the page must not jump away from there.
+    if (held && !movedOn()) target?.focus({ preventScroll: byPointer });
+  }
+
+  // Never pull back someone who went elsewhere during the run.
+  function movedOn(): boolean {
+    const at = document.activeElement;
+    return !!at && at.isConnected && at !== document.body && !result.contains(at) && !actions.contains(at);
   }
 
   function refreshBulk(): void {
@@ -627,6 +662,7 @@ export function mountStamp(root: HTMLElement): StampView {
   }
 
   function refreshActions(): void {
+    guardUnsaved();
     setChildren(selectionNotice, selectionError ? el('p', { class: 'error', role: 'alert' }, t(selectionError, { max: MAX_STAMP_FILES })) : null);
     refreshBulk();
     // Adding, removing or re-processing one file can create or resolve a clash on another card.
@@ -638,7 +674,7 @@ export function mountStamp(root: HTMLElement): StampView {
       kids.push(
         el(
           'button',
-          { type: 'button', class: 'button primary big', disabled: !allReady || stamping, onclick: () => void createReceipt() },
+          { type: 'button', class: 'button primary big', disabled: !allReady || stamping, onclick: (e: Event) => void createReceipt((e as MouseEvent).detail > 0) },
           stamping ? t('stamp.creating') : unstamped.length > 1 ? t('stamp.createMany', { n: unstamped.length }) : t('stamp.create'),
         ),
       );
@@ -723,6 +759,10 @@ export function mountStamp(root: HTMLElement): StampView {
     );
   }
 
+  // Focus moves to another control while Enter may still be down; its key repeat must not press that one too.
+  root.addEventListener('keydown', (e) => {
+    if (e.repeat && e.key === 'Enter') e.preventDefault();
+  });
   renderFrame();
   refreshActions();
   return {
@@ -730,6 +770,17 @@ export function mountStamp(root: HTMLElement): StampView {
       renderFrame();
       items.forEach(refreshItem);
       refreshActions();
+    },
+    refreshSaveRows() {
+      const on = isEnabled();
+      const listed = new Set(loadReceipts().map((r) => r.digestHex));
+      for (const it of items) {
+        if (!it.proof) continue;
+        // Settings can delete what a card says it saved.
+        const gone = !!it.savedToList && !listed.has(it.hash!.hex);
+        if (gone) it.savedToList = null;
+        if (gone || !!it.card.querySelector('.label-row') !== on) refreshItem(it);
+      }
     },
   };
 }

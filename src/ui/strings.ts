@@ -149,6 +149,7 @@ export const en = {
   'stamp.zipWorking': 'Preparing ZIP…',
   'stamp.zipChanged': 'The list changed while the ZIP was being made. Press the button again.',
   'stamp.confirmRemoveAll': 'Receipts not yet downloaded: {n}. They cannot be recovered. Remove all files anyway?',
+  'stamp.confirmDiscard': 'This receipt has not been downloaded and cannot be recovered. Discard it anyway?',
 
   'verify.title': 'Check a file against a receipt.',
   'verify.step1': '1. The file',
@@ -332,7 +333,7 @@ export const en = {
   'settings.title': 'Settings',
   'settings.language': 'Language',
   'settings.receipts': 'Receipt list on this device',
-  'settings.receiptsBody': 'Off by default. When on, the app remembers the fingerprint, time and an optional label of each receipt you create, in this browser only. Receipt files are never stored.',
+  'settings.receiptsBody': 'Off by default. When on, each receipt you create has a button that saves its fingerprint, the time and an optional label, in this browser only. Receipt files are never stored.',
   'settings.receiptsToggle': 'Remember my receipts on this device',
   'settings.receiptsEmpty': 'No receipts saved yet.',
   'settings.receiptsNote': 'Turning this off deletes the list. Anyone using this browser profile can see it.',
@@ -500,6 +501,7 @@ const es: Table = {
   'stamp.zipWorking': 'Preparando el ZIP…',
   'stamp.zipChanged': 'La lista cambió mientras se creaba el ZIP. Pulsa el botón otra vez.',
   'stamp.confirmRemoveAll': 'Recibos sin descargar: {n}. No se pueden recuperar. ¿Quitar todos los archivos de todos modos?',
+  'stamp.confirmDiscard': 'Este recibo no se ha descargado y no se puede recuperar. ¿Descartarlo de todos modos?',
 
   'verify.title': 'Comprueba un archivo con un recibo.',
   'verify.step1': '1. El archivo',
@@ -687,7 +689,7 @@ const es: Table = {
   'settings.title': 'Ajustes',
   'settings.language': 'Idioma',
   'settings.receipts': 'Lista de recibos en este dispositivo',
-  'settings.receiptsBody': 'Desactivada por defecto. Si la activas, la aplicación recuerda la huella digital, la hora y una etiqueta opcional de cada recibo que creas, solo en este navegador. Los archivos de recibo nunca se guardan.',
+  'settings.receiptsBody': 'Desactivada por defecto. Si la activas, cada recibo que creas tiene un botón para guardar su huella digital, la hora y una etiqueta opcional, solo en este navegador. Los archivos de recibo nunca se guardan.',
   'settings.receiptsToggle': 'Recordar mis recibos en este dispositivo',
   'settings.receiptsEmpty': 'Aún no hay recibos guardados.',
   'settings.receiptsNote': 'Al desactivarlo se borra la lista. Cualquiera que use este perfil del navegador puede verla.',

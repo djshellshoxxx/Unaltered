@@ -174,6 +174,20 @@ export async function copyText(text: string): Promise<boolean> {
   }
 }
 
+const flashing = new WeakMap<HTMLElement, { label: string | null; timer: ReturnType<typeof setTimeout> }>();
+/** Shows a short outcome on a button, then its own label again, however often it was pressed meanwhile. */
+export function flash(target: HTMLElement, msg: string, owner?: HTMLElement): void {
+  announce(msg, owner); // a changed button label is not reliably spoken (WCAG 4.1.3)
+  const earlier = flashing.get(target);
+  if (earlier) clearTimeout(earlier.timer);
+  const label = earlier ? earlier.label : target.textContent;
+  target.textContent = msg;
+  flashing.set(target, { label, timer: setTimeout(() => {
+    flashing.delete(target);
+    target.textContent = label;
+  }, 1500) });
+}
+
 export function formatBytes(n: number): string {
   if (n < 1024) return `${n} B`;
   const u = ['KiB', 'MiB', 'GiB', 'TiB'];

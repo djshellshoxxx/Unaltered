@@ -189,6 +189,7 @@ test('Stamp retains certificate choices across relabel and removes its preview w
   expect(chain.digestPosts).toHaveLength(3);
   const href = await page.getByRole('link', { name: 'Save digital receipt (.ots)', exact: true }).getAttribute('href');
   await watchRevocations(page);
+  page.once('dialog', (dialog) => void dialog.accept()); // the receipt was never downloaded, so Remove asks
   await page.locator('.item').getByRole('button', { name: 'Remove', exact: true }).click();
   await expect(page.locator('.archival-preview')).toHaveCount(0);
   expect(await revokedUrls(page)).toContain(href);

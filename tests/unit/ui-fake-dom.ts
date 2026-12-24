@@ -78,11 +78,12 @@ export const doc = {
 
 export function installFakeDom(): () => void {
   const g = globalThis as Record<string, unknown>;
-  const prev = { document: g.document, Node: g.Node, location: g.location };
+  const prev = { document: g.document, Node: g.Node, location: g.location, window: g.window };
   doc.body = new FElement('BODY');
   doc.activeElement = null;
   g.document = doc;
   g.Node = FNode;
+  g.window = new EventTarget();
   g.location = { protocol: 'https:', origin: 'https://x.test', pathname: '/', hash: '' };
   return () => {
     for (const [k, v] of Object.entries(prev)) {

@@ -49,7 +49,7 @@ export function mountSettings(root: HTMLElement, onLangChange: () => void): void
     if (settings.explorers.size < 2) problems.push(t('settings.errExplorers'));
     setChildren(
       advanced,
-      el('h3', {}, t('settings.advanced')),
+      el('h3', { tabindex: -1 }, t('settings.advanced')),
       el('p', { class: 'notice warn' }, t('settings.banner')),
       help('calendars-help', t('settings.help.calendars')),
       checkboxes(DEFAULT_CALENDARS, settings.calendars, t('settings.calendars'), 'calendars-help'),
@@ -76,7 +76,12 @@ export function mountSettings(root: HTMLElement, onLangChange: () => void): void
       checkboxes(DEFAULT_EXPLORERS, settings.explorers, t('settings.explorers'), 'explorers-help'),
       el('p', { class: 'muted' }, t('settings.explorerNote')),
       ...problems.map((p) => el('p', { class: 'error', role: 'alert' }, p)),
-      el('button', { type: 'button', class: 'button', disabled: isDefault(), onclick: () => (restoreDefaults(), renderAdvanced()) }, t('settings.restore')),
+      el('button', { type: 'button', class: 'button', disabled: isDefault(), onclick: () => {
+        restoreDefaults();
+        renderAdvanced();
+        // The button is now disabled and would drop focus to the page.
+        advanced.querySelector<HTMLElement>('h3')?.focus();
+      } }, t('settings.restore')),
     );
   }
 
