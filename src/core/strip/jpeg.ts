@@ -65,6 +65,14 @@ function validDht(p: Uint8Array): boolean {
 const validSof = (p: Uint8Array): boolean => p.length >= 6 && p[5]! >= 1 && p.length === 6 + 3 * p[5]!;
 const validSos = (p: Uint8Array): boolean => p.length >= 1 && p[0]! >= 1 && p.length === 4 + 2 * p[0]!;
 
+/** Entropy-coded data without the fill bytes that preceded its restart markers. */
+function withoutFill(scan: Uint8Array, fill: number): Uint8Array {
+  const out = new Uint8Array(scan.length - fill);
+  let o = 0;
+  for (let i = 0; i < scan.length; i++) if (scan[i] !== 0xff || scan[i + 1] !== 0xff) out[o++] = scan[i]!;
+  return out;
+}
+
 interface Seg {
   marker: number;
   start: number; // index of 0xFF
@@ -79,11 +87,12 @@ export function cleanJpeg(input: Uint8Array): JpegResult {
   const removed: string[] = [];
   let orientation: number | undefined;
   let sawSof = false;
+  let lossless = false;
   let sawSos = false;
   let sawEoi = false;
   let sawDqt = false;
   let sawJfif = false;
-  let sawAdobe = false;
+  let adobeAt = -1; // index of the kept Adobe header in `out`
   let pos = 2;
   const note = (s: string): void => {
     if (!removed.includes(s)) removed.push(s);
@@ -129,9 +138,13 @@ export function cleanJpeg(input: Uint8Array): JpegResult {
         if (!sawSos && !sawSof && !sawJfif) out.push(hdr.subarray(0, 18));
         else note('Extra JFIF header');
         sawJfif = true;
-      } else if (marker === 0xee && payload.length === 12 && ascii(payload, 0, 'Adobe') && !sawAdobe && !sawSos) {
-        sawAdobe = true;
-        out.push(input.subarray(seg.start, seg.end));
+      } else if (marker === 0xee && payload.length >= 12 && ascii(payload, 0, 'Adobe') && !sawSos) {
+        // Decoders take the colour transform from the last Adobe header before the scan, also when it is longer than
+        // its 12 defined bytes. Dropping that one would change the colours; anything beyond it is removed.
+        const hdr = Uint8Array.of(0xff, 0xee, 0, 14, ...payload.subarray(0, 12));
+        if (adobeAt >= 0 || payload.length > 12) note('Other application data (APP14)');
+        if (adobeAt < 0) adobeAt = out.push(hdr) - 1;
+        else out[adobeAt] = hdr;
       } else if (marker === 0xe1 && ascii(payload, 0, 'Exif\0\0')) {
         const info = inspectExif(payload);
         if (info.orientation !== undefined) orientation = info.orientation;
@@ -172,17 +185,19 @@ export function cleanJpeg(input: Uint8Array): JpegResult {
       const height = (payload[1]! << 8) | payload[2]!;
       if (height === 0) return uns('This JPEG defines its height later (DNL) and cannot be cleaned safely.');
       sawSof = true;
+      lossless = marker === 0xc3;
       out.push(input.subarray(seg.start, seg.end));
       pos = seg.end;
       continue;
     }
     if (marker === 0xda) {
-      if (!sawSof || !sawDqt) return rej('A JPEG scan appeared before its frame header.');
+      if (!sawSof || (!sawDqt && !lossless)) return rej('A JPEG scan appeared before its frame header.');
       if (!validSos(payload)) return rej('A JPEG scan header is malformed.');
       sawSos = true;
       out.push(input.subarray(seg.start, seg.end));
-      // Entropy-coded data until the next real marker.
+      // Entropy-coded data until the next real marker. Encoders may put fill bytes (0xFF) before restart markers too.
       let q = seg.end;
+      let fill = 0;
       for (;;) {
         if (q >= n) return rej('The JPEG ends unexpectedly.');
         if (input[q] === 0xff) {
@@ -190,15 +205,16 @@ export function cleanJpeg(input: Uint8Array): JpegResult {
           while (r < n && input[r] === 0xff) r++;
           if (r >= n) return rej('The JPEG ends unexpectedly.');
           const m = input[r]!;
-          if (m === 0x00 || isRst(m)) {
-            q = r + 1;
-            continue;
-          }
-          break;
+          if (m !== 0x00 && !isRst(m)) break;
+          if (m === 0x00 && r > q + 1) return rej('Invalid JPEG marker.'); // fill bytes belong to markers, not to data
+          fill += r - q - 1;
+          q = r + 1;
+          continue;
         }
         q++;
       }
-      out.push(input.subarray(seg.end, q));
+      const scan = input.subarray(seg.end, q);
+      out.push(fill === 0 ? scan : withoutFill(scan, fill));
       pos = q;
       continue;
     }
@@ -228,6 +244,7 @@ export function selfCheckJpeg(b: Uint8Array): string | null {
     const ok = m === 0xdb || m === 0xc4 || m === 0xdd || isSof(m) || m === 0xda || m === 0xe0 || m === 0xee;
     if (!ok) return `forbidden marker 0x${m.toString(16)}`;
     if (m === 0xe0 && len !== 16) return 'JFIF with thumbnail';
+    if (m === 0xee && len !== 14) return 'Adobe header size';
     if (m === 0xe0 && (b[pos + 16] !== 0 || b[pos + 17] !== 0)) return 'JFIF thumbnail dimensions';
     pos += 2 + len;
     if (m === 0xda) {

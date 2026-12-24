@@ -1,0 +1,176 @@
+// Cleaning must not change the picture or the sound, and must not refuse what ordinary encoders write.
+// Decoded pixels are compared in a browser by tests/e2e/strip-worker.spec.ts; here the coded data itself is compared.
+import { deflateSync, inflateSync } from 'node:zlib';
+import { describe, expect, it } from 'vitest';
+import { concat, toHex } from '../../src/core/bytes';
+import { cleanMp3, cleanWav, selfCheckAudio } from '../../src/core/strip/audio';
+import { cleanJpeg, selfCheckJpeg } from '../../src/core/strip/jpeg';
+import { cleanPng } from '../../src/core/strip/png';
+import { FRAME, makeWav, PCM } from '../helpers/audio';
+import { chunk, contains, exifPayload } from '../helpers/images';
+import { afterSoi, JPEG_ADOBE_RGB, JPEG_CMYK, JPEG_LOSSLESS, JPEG_PROGRESSIVE, JPEG_RESTART, segment, withFillBytes } from '../helpers/jpeg-fixtures';
+
+const text = (s: string): Uint8Array => new TextEncoder().encode(s);
+type Cleaned<T> = Extract<T, { kind: 'cleaned' }>;
+function cleaned<T extends { kind: string }>(r: T): Cleaned<T> {
+  if (r.kind !== 'cleaned') throw new Error(JSON.stringify(r));
+  return r as Cleaned<T>;
+}
+
+describe('JPEG variants real encoders write', () => {
+  const metadata = [segment(0xe1, exifPayload({ gps: true })), segment(0xfe, text('SECRET-COMMENT'))];
+
+  for (const [name, input] of [['baseline with restart markers', JPEG_RESTART], ['progressive', JPEG_PROGRESSIVE], ['CMYK with an Adobe header', JPEG_CMYK],
+    ['RGB with an Adobe header', JPEG_ADOBE_RGB]] as const) {
+    it(`${name}: only the added metadata goes, every other byte stays`, () => {
+      expect(toHex(cleaned(cleanJpeg(input)).output)).toBe(toHex(input));
+      expect(toHex(cleaned(cleanJpeg(afterSoi(input, ...metadata))).output)).toBe(toHex(input));
+    });
+  }
+
+  it('keeps a restart interval that changes between scans', () => {
+    const secondScan = JPEG_PROGRESSIVE.indexOf(0xda, JPEG_PROGRESSIVE.indexOf(0xda) + 1) - 1;
+    expect(JPEG_PROGRESSIVE[secondScan]).toBe(0xff);
+    const input = concat(JPEG_PROGRESSIVE.subarray(0, secondScan), segment(0xdd, Uint8Array.of(0, 4)), JPEG_PROGRESSIVE.subarray(secondScan));
+    expect(toHex(cleaned(cleanJpeg(input)).output)).toBe(toHex(input));
+  });
+
+  it('keeps a 12-bit frame with 16-bit quantisation values', () => {
+    const input = concat(Uint8Array.of(0xff, 0xd8), segment(0xdb, concat(Uint8Array.of(0x10), new Uint8Array(128).fill(1))),
+      segment(0xc1, Uint8Array.of(12, 0, 8, 0, 8, 1, 1, 0x11, 0)), segment(0xc4, concat(Uint8Array.of(0x03, 1), new Uint8Array(15), Uint8Array.of(0))),
+      segment(0xda, Uint8Array.of(1, 1, 0x30, 0, 63, 0)), Uint8Array.of(0x12, 0xff, 0x00, 0x34, 0xff, 0xd9));
+    expect(toHex(cleaned(cleanJpeg(input)).output)).toBe(toHex(input));
+  });
+
+  it('accepts a lossless JPEG, which has no quantisation table', () => {
+    const r = cleaned(cleanJpeg(JPEG_LOSSLESS));
+    expect(selfCheckJpeg(r.output)).toBeNull();
+    expect(r.removed).toEqual([]);
+  });
+
+  it('still refuses any other JPEG without a quantisation table', () => {
+    const at = JPEG_ADOBE_RGB.findIndex((v, i) => v === 0xff && JPEG_ADOBE_RGB[i + 1] === 0xdb);
+    const length = (JPEG_ADOBE_RGB[at + 2]! << 8) | JPEG_ADOBE_RGB[at + 3]!;
+    expect(cleanJpeg(concat(JPEG_ADOBE_RGB.subarray(0, at), JPEG_ADOBE_RGB.subarray(at + 2 + length))).kind).toBe('rejected');
+  });
+
+  it('accepts fill bytes before restart markers and drops them, in single- and multi-scan files', () => {
+    for (const input of [JPEG_RESTART, JPEG_PROGRESSIVE]) {
+      const padded = withFillBytes(input);
+      expect(padded.length).toBeGreaterThan(input.length);
+      const r = cleaned(cleanJpeg(padded));
+      expect(toHex(r.output)).toBe(toHex(input));
+      expect(selfCheckJpeg(r.output)).toBeNull();
+    }
+  });
+
+  it('refuses a stuffed zero after a fill byte: that is neither data nor a marker', () => {
+    const at = JPEG_PROGRESSIVE.lastIndexOf(0xd6) - 1; // a restart marker inside the last scan
+    const broken = JPEG_PROGRESSIVE.slice();
+    broken.set([0xff, 0xff, 0x00], at - 1);
+    expect(cleanJpeg(broken)).toEqual({ kind: 'rejected', reason: 'Invalid JPEG marker.' });
+  });
+
+  it('keeps the colour transform of an over-long Adobe header, without the extra bytes', () => {
+    const at = JPEG_ADOBE_RGB.findIndex((v, i) => v === 0xff && JPEG_ADOBE_RGB[i + 1] === 0xee);
+    const header = JPEG_ADOBE_RGB.subarray(at + 4, at + 16);
+    const long = concat(JPEG_ADOBE_RGB.subarray(0, at), segment(0xee, concat(header, text('SECRET'))), JPEG_ADOBE_RGB.subarray(at + 16));
+    const r = cleaned(cleanJpeg(long));
+    expect(toHex(r.output)).toBe(toHex(JPEG_ADOBE_RGB));
+    expect(r.removed).toEqual(['Other application data (APP14)']);
+  });
+
+  it('keeps the last of several Adobe headers, as decoders do', () => {
+    const ycc = text('Adobe\0d\0\0\0\0\x01');
+    expect(ycc).toHaveLength(12);
+    expect(toHex(cleaned(cleanJpeg(afterSoi(JPEG_ADOBE_RGB, segment(0xee, ycc)))).output)).toBe(toHex(JPEG_ADOBE_RGB));
+  });
+});
+
+describe('PNG picture data', () => {
+  const be32 = (n: number): Uint8Array => Uint8Array.of(n >>> 24, (n >>> 16) & 255, (n >>> 8) & 255, n & 255);
+  const signature = Uint8Array.of(0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a);
+  const W = 9;
+  const H = 5;
+  function png(depth: number, color: number, channels: number, before: Uint8Array[] = []): { file: Uint8Array; raw: Uint8Array } {
+    const raw = new Uint8Array(H * (1 + Math.ceil((W * channels * depth) / 8)));
+    const stride = raw.length / H;
+    for (let i = 0; i < raw.length; i++) raw[i] = i % stride === 0 ? 0 : (i * 37) & 0xff;
+    const data = deflateSync(raw);
+    const file = concat(signature, chunk('IHDR', concat(be32(W), be32(H), Uint8Array.of(depth, color, 0, 0, 0))), ...before,
+      chunk('IDAT', data.subarray(0, 7)), chunk('IDAT', data.subarray(7)), chunk('IEND'));
+    return { file, raw };
+  }
+  function parse(file: Uint8Array): Map<string, Uint8Array> {
+    const dv = new DataView(file.buffer, file.byteOffset, file.byteLength);
+    const parts = new Map<string, Uint8Array>();
+    for (let pos = 8; pos < file.length;) {
+      const length = dv.getUint32(pos);
+      const type = new TextDecoder('latin1').decode(file.subarray(pos + 4, pos + 8));
+      parts.set(type, concat(parts.get(type) ?? new Uint8Array(), file.subarray(pos + 8, pos + 8 + length)));
+      pos += 12 + length;
+    }
+    return parts;
+  }
+
+  it('decodes to the same samples, header, palette and transparency for every colour type', () => {
+    const palette = chunk('PLTE', Uint8Array.from({ length: 768 }, (_, i) => i & 0xff));
+    const metadata = [chunk('iCCP', text('p\0\0xxxx')), chunk('tEXt', text('Author\0SECRET'))];
+    for (const [depth, color, channels, extra] of [
+      [1, 0, 1, []], [16, 0, 1, [chunk('tRNS', Uint8Array.of(1, 2))]], [8, 2, 3, [chunk('tRNS', Uint8Array.of(0, 1, 0, 2, 0, 3))]],
+      [8, 3, 1, [palette, chunk('tRNS', Uint8Array.of(9, 8))]], [8, 4, 2, []], [16, 6, 4, []],
+    ] as const) {
+      const { file, raw } = png(depth, color, channels, [...metadata, ...extra]);
+      const r = cleaned(cleanPng(file));
+      const [a, b] = [parse(file), parse(r.output)];
+      const label = `depth ${depth}, colour type ${color}`;
+      expect(toHex(inflateSync(b.get('IDAT')!)), label).toBe(toHex(raw));
+      for (const type of ['IHDR', 'PLTE', 'tRNS']) expect(b.get(type), label).toEqual(a.get(type));
+      expect(contains(r.output, 'SECRET')).toBe(false);
+    }
+  });
+});
+
+describe('WAV whose last chunk has an odd length and no pad byte', () => {
+  // Python's wave module and other small writers leave the pad byte out; every decoder reads such files.
+  const unpadded = (): Uint8Array => {
+    const w = makeWav({ oddPad: 5 }).slice(0, -1);
+    new DataView(w.buffer).setUint32(4, w.length - 8, true);
+    return w;
+  };
+
+  it('keeps all samples and writes the missing pad byte', () => {
+    const r = cleaned(cleanWav(unpadded()));
+    expect(toHex(r.output)).toBe(toHex(makeWav({ oddPad: 5 })));
+    expect(r.removed).toEqual([]);
+    expect(selfCheckAudio('wav', r.output)).toBeNull();
+  });
+
+  it('accepts a pad byte the container size does not count', () => {
+    const w = makeWav({ oddPad: 5 });
+    new DataView(w.buffer).setUint32(4, w.length - 9, true);
+    expect(toHex(cleaned(cleanWav(w)).output)).toBe(toHex(makeWav({ oddPad: 5 })));
+  });
+
+  it('still refuses a chunk that claims more bytes than the container has', () => {
+    const w = unpadded();
+    new DataView(w.buffer).setUint32(40, 6, true); // the data chunk claims one sample byte that is not there
+    expect(cleanWav(w).kind).toBe('rejected');
+  });
+
+  it('still refuses a missing pad byte between chunks, where the rest can no longer be read reliably', () => {
+    const base = makeWav();
+    const odd = concat(text('LIST'), Uint8Array.of(3, 0, 0, 0), text('abc'));
+    const w = concat(base.subarray(0, 36), odd, base.subarray(36));
+    new DataView(w.buffer).setUint32(4, w.length - 8, true);
+    expect(cleanWav(w).kind).toBe('rejected');
+  });
+});
+
+describe('audio data', () => {
+  it('WAV samples and MP3 frames are byte-identical after cleaning', () => {
+    expect([...cleaned(cleanWav(makeWav({ extra: true }))).output.slice(-PCM.length)]).toEqual(PCM);
+    const tagged = Uint8Array.from([...text('ID3'), 3, 0, 0, 0, 0, 0, 4, 1, 2, 3, 4, ...FRAME, ...FRAME]);
+    expect([...cleaned(cleanMp3(tagged)).output]).toEqual([...FRAME, ...FRAME]);
+  });
+});
