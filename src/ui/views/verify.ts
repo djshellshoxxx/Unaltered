@@ -79,7 +79,7 @@ export function mountVerify(root: HTMLElement): VerifyView {
   const actions = el('div', { class: 'actions' });
   const out = el('div', { class: 'verify-result', 'aria-live': 'polite' });
   const upgradePanel = createUpgradePanel();
-  const offlinePanel = createOfflinePanel();
+  const offlinePanel = createOfflinePanel(root);
   let shown: Shown = null;
 
   function show(next: Shown): void {

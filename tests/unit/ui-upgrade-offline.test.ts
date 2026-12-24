@@ -3,6 +3,8 @@ import { sha256 } from '@noble/hashes/sha2.js';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { toHex } from '../../src/core/bytes';
 import { serializeProof } from '../../src/core/ots/codec';
+import { checkTrustedHeader } from '../../src/core/ots/trusted-header';
+import { setLiveRegion } from '../../src/ui/dom';
 import { setLang, t, TABLES, type StringKey } from '../../src/ui/strings';
 import { mountVerify, type VerifyView } from '../../src/ui/views/verify';
 import { makeHeader } from '../helpers/chain';
@@ -63,8 +65,14 @@ async function manual(values: Partial<typeof good> = {}, file: Uint8Array = orig
   type(values);
   return check();
 }
-const report = (bitcoin: object, status = 'VERIFIED'): string => JSON.stringify({ format: 'UNALTERED-VERIFICATION-REPORT/1', status, bitcoin });
-const saved = { height: 42, blockHash: header.hashHex, headerHex: toHex(header.raw) };
+// The complete shape the app writes, so these cases hold for any strict reader of the report.
+const report = (bitcoin: object, status = 'VERIFIED'): string =>
+  JSON.stringify({ format: 'UNALTERED-VERIFICATION-REPORT/1', fileSha256: toHex(digest), digestSource: 'file', status, bitcoin });
+const saved = {
+  height: 42, blockHash: header.hashHex, headerHex: toHex(header.raw),
+  blockTimeUtc: new Date(checkTrustedHeader({ height: 42, hashHex: header.hashHex, raw: header.raw }).time * 1000).toISOString().replace('.000Z', 'Z'),
+  sourcesAgreeing: ['a.example', 'b.example'],
+};
 async function fromReport(text: string): Promise<string> {
   pick('offline-file', 'a.txt', original);
   pick('offline-receipt', 'a.txt.ots', receipt);
@@ -122,6 +130,56 @@ describe('offline header check', () => {
         expect(TABLES.es[key]).toBeTruthy();
         expect(TABLES.es[key]).not.toBe(TABLES.en[key]);
       }
+    }
+  });
+
+  /** A receipt whose bytes are only released by the test, to act while a check is running. */
+  async function startHeldCheck(): Promise<() => Promise<void>> {
+    let release!: () => void;
+    let reading = false;
+    pick('offline-file', 'a.txt', original);
+    const input = q('#offline-receipt');
+    input.files = [{ name: 'a.txt.ots', size: receipt.length, arrayBuffer: () => new Promise((resolve) => { reading = true; release = () => resolve(receipt.slice().buffer); }) }];
+    input.dispatch('change');
+    type({});
+    q('#offline-run').dispatch('click');
+    await vi.waitFor(() => expect(reading).toBe(true));
+    return async () => {
+      release();
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    };
+  }
+
+  it('shows nothing for a check whose receipt was replaced while it ran', async () => {
+    const finishLate = await startHeldCheck();
+    pick('offline-receipt', 'b.ots', pending);
+    await finishLate();
+    expect(root.querySelector('.offline-card')).toBeNull();
+    expect(q('.offline-result').textContent).toBe('');
+  });
+
+  it('shows nothing for a cancelled check', async () => {
+    const finishLate = await startHeldCheck();
+    q('#offline-cancel').dispatch('click');
+    await finishLate();
+    expect(root.querySelector('.offline-card')).toBeNull();
+    expect(q('#offline-run').disabled).toBe(false);
+  });
+
+  it('does not announce a result over another view', async () => {
+    const live = doc.createElement('div');
+    doc.body.appendChild(live);
+    setLiveRegion(live as never);
+    try {
+      const finishLate = await startHeldCheck();
+      Object.assign(root, { hidden: true });
+      live.textContent = 'Current view status';
+      await finishLate();
+      await new Promise((resolve) => setTimeout(resolve, 60));
+      expect(root.querySelector('.offline-card')).not.toBeNull();
+      expect(live.textContent).toBe('Current view status');
+    } finally {
+      setLiveRegion(null as never);
     }
   });
 

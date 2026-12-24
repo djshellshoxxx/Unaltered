@@ -37,7 +37,8 @@ function manualEvidence(height: string, hashHex: string, header: string): Truste
   return { height: Number(height), hashHex, raw: fromHex(header.toLowerCase()) };
 }
 
-export function createOfflinePanel(): OfflinePanel {
+/** `owner` is the view holding the panel: a result is not announced once the user has left it. */
+export function createOfflinePanel(owner: HTMLElement): OfflinePanel {
   let file: File | null = null;
   let receipt: File | null = null;
   let saved: File | null = null;
@@ -150,7 +151,7 @@ export function createOfflinePanel(): OfflinePanel {
 
   function finish(report: TrustedHeaderReport, hex: string | null): void {
     show({ kind: 'result', report, hex });
-    announce(t(`offline.state.${report.state}`));
+    announce(t(`offline.state.${report.state}`), owner);
   }
 
   function render(next: Shown): Child[] {
