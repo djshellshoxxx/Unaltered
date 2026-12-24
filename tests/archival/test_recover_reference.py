@@ -3,6 +3,9 @@ import hashlib
 import importlib.util
 from pathlib import Path
 import struct
+import subprocess
+import sys
+import tempfile
 import unittest
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -58,6 +61,47 @@ class RecoveryTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             module.recover([bytes(broken), *frames[1:]])
         self.assertEqual(module.recover([frames[0], frames[0], *frames[1:]]), bytes(range(100)))
+
+class CommandLineTests(unittest.TestCase):
+    def run_cli(self, *args):
+        return subprocess.run([sys.executable, str(ROOT / "scripts/recover-archival-qr.py"), *map(str, args)],
+                              capture_output=True, text=True)
+
+    def test_exit_codes_messages_and_no_overwrite(self):
+        receipt = bytes(range(200))
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            paths = []
+            for index, frame in enumerate(make_frames(receipt)):
+                paths.append(root / f"frame-{index}.bin")
+                paths[-1].write_bytes(frame)
+            out = root / "out.ots"
+
+            missing = self.run_cli(*paths[1:], "-o", out)
+            self.assertEqual(missing.returncode, 1)
+            self.assertIn("Missing frames", missing.stderr)
+            self.assertFalse(out.exists())
+
+            done = self.run_cli(*paths, "-o", out)
+            self.assertEqual(done.returncode, 0, done.stderr)
+            self.assertEqual(out.read_bytes(), receipt)
+            self.assertIn("not been verified", done.stdout)
+
+            out.write_bytes(b"keep me")
+            again = self.run_cli(*paths, "-o", out)
+            self.assertEqual(again.returncode, 3)
+            self.assertIn("already exists", again.stderr)
+            self.assertEqual(out.read_bytes(), b"keep me")
+
+            absent = self.run_cli(root / "absent.bin", "-o", root / "x.ots")
+            self.assertEqual(absent.returncode, 2)
+            (root / "big.bin").write_bytes(bytes(2954))
+            big = self.run_cli(root / "big.bin", "-o", root / "x.ots")
+            self.assertEqual(big.returncode, 2)
+            unwritable = self.run_cli(*paths, "-o", root / "no-such-folder" / "x.ots")
+            self.assertEqual(unwritable.returncode, 3)
+            for result in (missing, again, absent, big, unwritable):
+                self.assertNotIn("Traceback", result.stderr)
 
 
 if __name__ == "__main__":
