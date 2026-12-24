@@ -397,7 +397,7 @@ describe('cli clean', () => {
     expect((await cli(['clean', pdf, join(d, 'o1')])).code).toBe(3);
     expect((await cli(['clean', broken, join(d, 'o2')])).code).toBe(4);
     const big = await cli(['clean', huge, join(d, 'o3')]);
-    expect(big.code).toBe(4);
+    expect(big.code).toBe(3); // Too large says nothing about damage.
     expect(big.err).toBe('error: The file is too large to clean (256 MiB limit). Nothing was written.\n');
     expect(readdirSync(d).sort()).toEqual(['broken.jpg', 'huge.jpg', 'r.pdf']);
   });

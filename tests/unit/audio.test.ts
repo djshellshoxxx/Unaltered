@@ -164,7 +164,14 @@ describe('MP3 stripping', () => {
       const input = concat(tag, Uint8Array.from([...start, ...new Array<number>(64).fill(1)]));
       expect(cleanMp3(input), label).toEqual({ kind: 'unsupported', reason: 'This file type may contain hidden data we cannot remove.' });
     }
-    expect(cleanMp3(concat(tag, Uint8Array.from([0xff, 0x01, 2, 3, 4, 5]))).kind).toBe('rejected');
+    // Damage that only resembles another format is still damage (SPEC 8.2a: reserved header values are rejected).
+    const frames = tagged.slice(tag.length);
+    frames[1] = 0xf9; // was 0xfb: reads as an AAC sync, but without a possible frame length
+    for (const [label, rest] of [['no sync', [0xff, 1, 2, 3, 4, 5]], ['all ones', new Array<number>(500).fill(0xff)], ['two bytes', [0xff, 0xff]],
+      ['reserved version', [0xff, 0xe8, 0x90, 0, 1, 1]], ['reserved layer', [0xff, 0xe0, 0x90, 0, 1, 1]], ['reserved bitrate', [0xff, 0xfd, 0xf0, 0, 1, 1]],
+      ['reserved rate', [0xff, 0xfd, 0x9c, 0, 1, 1]], ['reserved AAC rate', [0xff, 0xf1, 0x74, 0x80, 1, 1]], ['damaged MP3', [...frames]]] as const) {
+      expect(cleanMp3(concat(tag, Uint8Array.from(rest))).kind, label).toBe('rejected');
+    }
   });
 
   it('does not call a file damaged because it is too large to clean', async () => {

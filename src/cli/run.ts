@@ -37,7 +37,8 @@ const USAGE = `unaltered <command>
   upgrade <receipt.ots>...    fetch Bitcoin data for 1-50 receipts; writes <name>.upgraded.ots; not a verification
   clean <file> <out>          write a copy without hidden metadata (JPEG, PNG, WAV, MP3); never overwrites
   verify <file> [receipt.ots] verify a receipt (default: <file>.ots, or <file>.upgraded.ots if only that exists)
-  batch <file>...             verify 1-50 files independently, each against its default receipt
+  batch <file>...             verify 1-50 files independently, each against its default receipt; if that one is
+                             pending, also against <file>.upgraded.ots
   inspect <receipt.ots>       summarise a receipt offline; does not check the file or Bitcoin
   evidence <file> <receipt.ots> <out.zip>
                              write the browser's evidence ZIP (16 MiB limit); never overwrites; no verification
@@ -54,7 +55,7 @@ exit codes for stamp: 0 receipts written (pending), 6 too few calendars accepted
 exit codes for upgrade: 0 every receipt has Bitcoin data, 2 none failed but some still pending,
   8 a receipt failed (no calendar answered, only unknown calendars, or an error); a single failed calendar
   is only listed, 1 usage/other
-exit codes for clean: 0 cleaned copy written, 3 unsupported type, 4 rejected file, 1 usage/other
+exit codes for clean: 0 cleaned copy written, 3 unsupported type or over 256 MiB, 4 rejected file, 1 usage/other
 exit codes for verify: 0 verified, 2 pending, 3 file differs, 4 invalid receipt, 5 sources disagree, 6 unreachable, 1 usage/other
 exit codes for batch: 0 every file verified, 2 none failed but some pending, 8 one or more not verified, 1 usage/other
 exit codes for inspect: 0 receipt readable (not a verification), 4 invalid receipt, 1 usage/other

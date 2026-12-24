@@ -55,7 +55,7 @@ For `stamp`, `upgrade`, `clean`, `verify`, `batch`, `inspect` and `verify-offlin
 | upgrade | 2 | None failed, some still pending |
 | upgrade | 8 | A receipt failed: no calendar answered for it, only unknown calendars, or a read or write error |
 | clean | 0 | Cleaned copy written |
-| clean | 3 | Unsupported type; nothing written |
+| clean | 3 | Unsupported type, or over 256 MiB; nothing written |
 | clean | 4 | Rejected file; nothing written |
 | verify | 0 | VERIFIED |
 | verify | 2 | PENDING |

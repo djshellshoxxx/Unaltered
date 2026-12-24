@@ -65,9 +65,13 @@ function csp({ scriptSrc, styleSrc, workerSrc }) {
 // ---- bundles --------------------------------------------------------------------------------------------------
 // Every bundle built here is recorded for the SR-4 gate, so a new worker cannot be left out of it.
 const bundles = [];
+let slimQrDecoders = 0;
 const slimQrDecoder = {
   name: 'qr-decoder-without-kanji-text',
-  setup: (b) => b.onLoad({ filter: /[\\/]jsqr[\\/]dist[\\/]jsQR\.js$/ }, ({ path }) => ({ contents: withoutKanjiText(readFileSync(path, 'utf8').replace(/\r\n?/g, '\n')) })),
+  setup: (b) => b.onLoad({ filter: /[\\/]jsqr[\\/]dist[\\/]jsQR\.js$/ }, ({ path }) => {
+    slimQrDecoders++;
+    return { contents: withoutKanjiText(readFileSync(path, 'utf8').replace(/\r\n?/g, '\n')) };
+  }),
 };
 // Worker sources are inlined into main.js, so their notices ride on main.js's banner: a further copy costs between
 // 0.2 and 6 KiB gzip, by how far it lands from another. The hash worker keeps its own, which the license contract
@@ -107,6 +111,7 @@ async function bundle(entry, define) {
 const workerJs = await bundle('src/core/hash/hasher.worker.ts', {});
 // The second worker also cleans files (ADR-016). It is started through hasher.ts's makeQrWorker, hence the define's name.
 const mediaWorkerJs = await bundle('src/core/strip/media.worker.ts', {});
+if (slimQrDecoders !== 1) throw new Error('the QR decoder was not built the way its license notice says');
 const mainSingle = await bundle('src/main.ts', { __WORKER_URL__: 'null', __WORKER_INLINE__: JSON.stringify(workerJs), __FAVICON_BASE64__: JSON.stringify(faviconBase64), __QR_WORKER_INLINE__: JSON.stringify(mediaWorkerJs) });
 const mainMulti = mainSingle;
 const cliJs = (

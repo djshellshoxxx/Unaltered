@@ -137,6 +137,15 @@ function wavFields(id: string, body: Uint8Array): Uint8Array | null {
 }
 
 const syncsafe = (b: Uint8Array, o: number): number => ((b[o]! & 0x7f) << 21) | ((b[o + 1]! & 0x7f) << 14) | ((b[o + 2]! & 0x7f) << 7) | (b[o + 3]! & 0x7f);
+/** FLAC, AAC (ADTS) or MPEG Layer I/II: intact audio of a type not cleaned here. A header with reserved values is none of them. */
+function isOtherAudio(b: Uint8Array, o: number): boolean {
+  if (tag4(b, o) === 'fLaC') return true;
+  if (o + 6 <= b.length && b[o] === 0xff && (b[o + 1]! & 0xf6) === 0xf0) {
+    const frameLength = ((b[o + 3]! & 3) << 11) | (b[o + 4]! << 3) | (b[o + 5]! >> 5); // includes its 7-byte header
+    return ((b[o + 2]! >> 2) & 15) < 13 && frameLength > 7;
+  }
+  return isSync(b, o) && (b[o + 1]! & 0x06) !== 0x02 && b[o + 2]! >> 4 !== 15 && ((b[o + 2]! >> 2) & 3) !== 3;
+}
 const isSync = (b: Uint8Array, o: number): boolean => o + 4 <= b.length && b[o] === 0xff && (b[o + 1]! & 0xe0) === 0xe0 && (b[o + 1]! & 0x18) !== 0x08 && (b[o + 1]! & 0x06) !== 0;
 
 // MPEG Layer III frame sizes are defined by the header, not by scanning for the next sync word:
@@ -190,10 +199,8 @@ export function cleanMp3(input: Uint8Array): AudioResult {
   // Padding of zero bytes sometimes follows a tag; skip it so the first frame is found.
   let p = start;
   if (removed.length > 0) while (p < end && input[p] === 0) p++;
-  // An ID3 tag also precedes FLAC, AAC (ADTS) and MPEG Layer I/II audio. Those are intact files of a type not cleaned here.
-  if ((input[p] === 0xff && (input[p + 1]! & 0xe0) === 0xe0 && (input[p + 1]! & 0x06) !== 0x02) || tag4(input, p) === 'fLaC') {
-    return { kind: 'unsupported', reason: 'This file type may contain hidden data we cannot remove.' };
-  }
+  // An ID3 tag can also precede other audio types.
+  if (isOtherAudio(input, p)) return { kind: 'unsupported', reason: 'This file type may contain hidden data we cannot remove.' };
   if (!isSync(input, p)) return rej('No MP3 audio was found where expected.');
   start = p;
   // Trailing tags never begin with a sync word, so a frame chain that already reaches `end` leaves no room for one.

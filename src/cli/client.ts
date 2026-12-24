@@ -244,7 +244,7 @@ export async function cleanCommand(args: readonly string[], io: CliIO, signal?: 
   const { kind, head } = await fileKind(file);
   let outcome: StripOutcome;
   if (!CLEANABLE.has(kind)) outcome = await stripMetadata(new Blob([head]), signal);
-  else if (size > MAX_STRIP_BYTES) outcome = { kind: 'rejected', reason: 'The file is too large to clean (256 MiB limit).' };
+  else if (size > MAX_STRIP_BYTES) outcome = { kind: 'unsupported', reason: 'The file is too large to clean (256 MiB limit).' };
   else outcome = await stripMetadata(new Blob([await readUnchanged(file, MAX_STRIP_BYTES)]), signal);
 
   if (outcome.kind !== 'cleaned') {
