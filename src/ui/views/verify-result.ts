@@ -108,5 +108,5 @@ export function disagreeingSources(r: VerifyReport): HTMLElement | null {
   const groups = r.sourcesDisagreeing;
   if (!groups || groups.length === 0) return null;
   return el('ul', { class: 'muted sources-disagreeing' }, ...groups.map((g) =>
-    el('li', { class: 'item-name' }, t('verify.sourceReported', { hosts: g.hosts.join(', '), hash: g.blockHash }))));
+    el('li', { class: 'wrap' }, t('verify.sourceReported', { hosts: g.hosts.join(', '), hash: g.blockHash }))));
 }
