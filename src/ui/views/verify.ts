@@ -174,6 +174,11 @@ export function mountVerify(root: HTMLElement): VerifyView {
     busy = true;
     abort = controller;
     renderActions();
+    // The retry button is about to go; hold keyboard users at the result area until there is an answer.
+    if (retry) {
+      out.setAttribute('tabindex', '-1');
+      out.focus();
+    }
     show(selectedFile ? { kind: 'hashing', progress: 0 } : { kind: 'sources' });
     try {
       checkReceiptSize(selectedReceipt);
@@ -216,14 +221,10 @@ export function mountVerify(root: HTMLElement): VerifyView {
       } : undefined);
       show({ kind: 'report', report, hex, fromLink: selectedFile === null, certificate });
       announce(t(reportTitleKey(report.state, selectedFile === null)), root);
-      // The retry button was replaced by the new result; keep keyboard users at that result.
-      if (retry) {
-        const heading = out.querySelector('h3');
-        heading?.setAttribute('tabindex', '-1');
-        heading?.focus();
-      }
+      if (retry) focusAnswer('h3');
     } catch (e) {
       if (current()) show(isAbort(e) ? null : { kind: 'error', message: safeMessage(e) });
+      if (current() && retry) focusAnswer('.error');
     } finally {
       if (current()) {
         busy = false;
@@ -231,6 +232,15 @@ export function mountVerify(root: HTMLElement): VerifyView {
         renderActions();
       }
     }
+  }
+
+  /** After a retry: focus the answer, unless the user has moved elsewhere in the meantime. */
+  function focusAnswer(selector: string): void {
+    const active = document.activeElement;
+    if (active && active.isConnected && active !== document.body && !out.contains(active)) return;
+    const answer = out.querySelector<HTMLElement>(selector);
+    answer?.setAttribute('tabindex', '-1');
+    answer?.focus();
   }
 
   function resetUpgrade(): void {
