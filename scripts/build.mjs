@@ -64,8 +64,9 @@ function csp({ scriptSrc, styleSrc, workerSrc }) {
 // ---- bundles --------------------------------------------------------------------------------------------------
 // Every bundle built here is recorded for the SR-4 gate, so a new worker cannot be left out of it.
 const bundles = [];
-// Worker sources are inlined into main.js, so their notices ride on main.js's banner: each further copy costs about
-// 5 KiB gzip. The hash worker keeps its own, which the license contract (distributed-license.test.ts) reads.
+// Worker sources are inlined into main.js, so their notices ride on main.js's banner: a further copy costs between
+// 0.2 and 6 KiB gzip, by how far it lands from another. The hash worker keeps its own, which the license contract
+// (distributed-license.test.ts) reads.
 const noticed = new Set(['src/main.ts', 'src/core/hash/hasher.worker.ts']);
 async function bundle(entry, define) {
   const res = await build({
@@ -279,7 +280,8 @@ const noNode = 'unaltered: Node.js 22 or newer is required, and no "node" was fo
 const nodeCheck = "process.exit(Number(process.versions.node.split('.')[0]) >= 22 ? 0 : 1)";
 // NoDefaultCurrentDirectoryInExePath: cmd would otherwise run a node.exe lying in the folder the user happens to be in,
 // such as a downloads folder. Delayed expansion stays off so that `!` in an argument or path survives. The CLI call is
-// the last line, so its exit code is the script's, and it is not `call`ed, which would expand `%` a second time.
+// the last line, so its exit code is the script's (no `exit /b` after it: `&&` and `||` may not see that code unless
+// the script was `call`ed), and it is not `call`ed, which would expand `%` a second time.
 const cmdWrapper = `@echo off
 rem Runs the Unaltered command line that sits next to this file. Needs Node.js 22 or newer.
 setlocal DisableDelayedExpansion

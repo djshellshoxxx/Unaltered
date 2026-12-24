@@ -322,7 +322,9 @@ for (const [label, file, line] of [
   test(`the build refuses ${label} (SR-4)`, () => {
     const r = build((dir) => appendFileSync(join(dir, file), `\n${line}\n`));
     assert.notEqual(r.status, 0, `build succeeded: ${r.output}`);
-    assert.match(r.output, /eval found in bundle/);
+    // The page script carries the worker sources, so only the named bundle shows that the worker itself was scanned.
+    const bundle = file === 'src/cli/main.ts' ? `unaltered-cli-${version}.mjs` : file;
+    assert.ok(r.output.includes(`eval found in bundle: ${bundle}`), r.output);
     assert.equal(existsSync(join(r.dist, 'SHA256SUMS')), false);
   });
 }
@@ -441,6 +443,21 @@ test('unaltered.cmd passes arguments and the exit code through cmd.exe', { skip:
   const run = spawnSync('cmd.exe', ['/d', '/s', '/c', `"${line}"`], { encoding: 'utf8', windowsVerbatimArguments: true });
   assert.equal(run.status, 7, run.stderr);
   assert.deepEqual(JSON.parse(run.stdout), args);
+});
+
+// `&&` and `||` do not read %ERRORLEVEL% the way `cmd /c` reports it, so a failed verify must be checked through them
+// too: it must never take the success branch. The batch file is run without `call`, as typed at a prompt.
+test('unaltered.cmd takes the failure branch of && and || when it fails', { skip: posix }, () => {
+  const dir = unpack(packages[0], 'pkg with space');
+  probe(dir);
+  const branch = (env) => {
+    const line = `"${join(dir, 'unaltered.cmd')}" x && echo took-success || echo took-failure`;
+    return spawnSync(process.env.ComSpec, ['/d', '/s', '/c', `"${line}"`], { encoding: 'utf8', env, windowsVerbatimArguments: true }).stdout;
+  };
+  assert.match(branch(process.env), /took-failure/, 'non-zero exit of the command line');
+  const noNodeEnv = Object.fromEntries(Object.entries(process.env).filter(([key]) => key.toUpperCase() !== 'PATH'));
+  noNodeEnv.PATH = join(process.env.SystemRoot, 'System32');
+  assert.match(branch(noNodeEnv), /took-failure/, 'no node on PATH');
 });
 
 test('the command-line wrapper runs the packaged CLI for real', { skip: !posix }, () => {
