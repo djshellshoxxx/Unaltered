@@ -1,22 +1,25 @@
 // The commands that create files: stamp, upgrade and clean (ADR-015). Same core, allowlist and receipt format as the
 // web app. Outputs are always new files; inputs are opened read-only.
+import { createHash } from 'node:crypto';
 import { constants } from 'node:fs';
-import { access } from 'node:fs/promises';
+import { access, unlink } from 'node:fs/promises';
 import { basename, dirname, join, resolve } from 'node:path';
 import { sha256 } from '@noble/hashes/sha2.js';
-import { groupHex, toHex } from '../core/bytes';
+import { equalBytes, groupHex, toHex } from '../core/bytes';
 import { isAbort, UnalteredError } from '../core/errors';
+import { CROSS_CHECK_MAX } from '../core/hash/stream';
 import { calendarsOf, collectAttestations, createUpgradeSession, defaultStampConfig, parseProof, stampBatch, upgrade, type CalendarResult, type DetachedProof, type UpgradeResult } from '../core/ots';
 import { MAX_STAMP_FILES } from '../core/ots/calendar';
 import { detectKind, MAX_STRIP_BYTES, stripMetadata, type FileKind, type StripOutcome } from '../core/strip';
 import { upgradedName } from '../ui/download';
 import {
-  assertAbsent, BATCH_SIZE, cliError, CONTROL_NAME, DUPLICATE_PATHS, hashFile, NOT_WRITABLE, openRegular, readBounded,
+  assertAbsent, BATCH_SIZE, cliError, CONTROL_NAME, DUPLICATE_PATHS, HASH_MISMATCH, hashFile, NOT_WRITABLE, openRegular, readBounded,
   readReceipt, readUnchanged, safeError, throwIfAborted, writeNew,
 } from './files';
 import { lineSafe, options, type CliIO } from './text';
 
 const STAMP_WARNING = 'Pending: not yet proof. Keep each file and its .ots receipt together; nothing else holds a copy.';
+const NOT_WRITTEN_WARNING = 'No receipt was written, so nothing is timestamped. Fix the cause and stamp again.';
 const UPGRADE_WARNING = 'Upgrading is not verification. Run verify on the file with the upgraded receipt.';
 
 const where = (i: number, n: number): string => (n > 1 ? `file ${i + 1} of ${n}: ` : '');
@@ -37,6 +40,22 @@ function checkPaths(paths: readonly string[], outputs: readonly string[]): void 
   for (const list of [paths, outputs]) {
     if (new Set(list.map((p) => resolve(p))).size !== list.length) throw cliError(DUPLICATE_PATHS);
   }
+}
+
+/**
+ * A signal that arrives during synchronous work is only queued; its listener runs when the event loop next polls. Two
+ * turns of setImmediate always include a poll, so an abort check after this cannot miss it.
+ */
+async function deliverSignals(): Promise<void> {
+  await new Promise(setImmediate);
+  await new Promise(setImmediate);
+}
+
+/** The same differential check as hashFile, for bytes already in memory. */
+function digestOf(data: Uint8Array): Uint8Array {
+  const digest = new Uint8Array(createHash('sha256').update(data).digest());
+  if (data.length <= CROSS_CHECK_MAX && !equalBytes(digest, sha256(data))) throw cliError(HASH_MISMATCH);
+  return digest;
 }
 
 const CLEANABLE = new Set<FileKind>(['jpeg', 'png', 'wav', 'mp3']);
@@ -96,18 +115,25 @@ export async function stampCommand(args: readonly string[], io: CliIO, signal?: 
       io.err(`error: ${where(i, files.length)}the receipt was not written: ${error}\n`);
     }
   }
-  const failed = items.some((it) => !it.written);
+  const written = items.filter((it) => it.written).length;
+  const failed = written < items.length;
+  // With no receipt on disk the proofs are gone, so nothing is pending for the user.
+  const status = written === 0 ? 'NOT_WRITTEN' : failed ? 'PARTIAL' : 'PENDING';
+  const warning = written === 0 ? NOT_WRITTEN_WARNING : STAMP_WARNING;
 
   if (parsed.json) {
-    io.out(JSON.stringify({ format: 'UNALTERED-STAMP/1', status: 'PENDING', items, calendars, warning: STAMP_WARNING }, null, 2) + '\n');
+    io.out(JSON.stringify({ format: 'UNALTERED-STAMP/1', status, items, calendars, warning }, null, 2) + '\n');
   } else {
     for (const it of items) {
       io.out(`${it.file}\n  sha-256: ${groupHex(it.sha256)}\n  receipt: ${it.written ? it.receipt : `NOT WRITTEN (${it.error})`}\n`);
     }
     io.out(`calendars:\n${calendars.map((c) => calendarLine(c, 'accepted')).join('')}`);
-    io.out(`status: PENDING\n${STAMP_WARNING}\nIn a few hours run: upgrade <file>.ots, then verify.\n`);
+    io.out(`status: ${status}\n${warning}\n`);
+    if (status === 'PARTIAL') io.out('Stamp the files marked NOT WRITTEN again.\n');
+    if (written > 0) io.out('In a few hours run: upgrade <file>.ots, then verify.\n');
   }
   for (const [i, kind] of kinds.entries()) {
+    if (!items[i]!.written) continue;
     if (CLEANABLE.has(kind)) {
       io.err(`note: ${files[i]} may hold hidden data (location, camera, names). The receipt covers the file as is; "clean <file> <out>" makes a cleaned copy, which needs its own stamp.\n`);
     } else if (HIDDEN_ONLY.has(kind)) {
@@ -161,29 +187,35 @@ export async function upgradeCommand(args: readonly string[], io: CliIO, signal?
   checkPaths(inputs, outputs);
   const session = createUpgradeSession();
   const items: UpgradeItem[] = [];
-  for (const [i, receipt] of inputs.entries()) {
-    throwIfAborted(signal);
-    const item: UpgradeItem = { receipt, result: 'ERROR', output: null, bitcoinHeights: [], calendars: [], unknownCalendars: [] };
-    try {
-      const ots = await readReceipt(receipt);
-      const before = bitcoinClaims(parseProof(ots));
-      const r = await upgrade(ots, { ...defaultStampConfig(), signal, session });
+  try {
+    for (const [i, receipt] of inputs.entries()) {
       throwIfAborted(signal);
-      const after = bitcoinClaims(parseProof(r.ots));
-      item.result = upgradeState(before, after, r);
-      item.bitcoinHeights = [...new Set(after.values())].sort((a, b) => a - b);
-      item.calendars = r.calendars;
-      item.unknownCalendars = r.unknownCalendars;
-      if (r.changed) {
-        await writeNew(outputs[i]!, r.ots);
-        item.output = outputs[i]!;
+      const item: UpgradeItem = { receipt, result: 'ERROR', output: null, bitcoinHeights: [], calendars: [], unknownCalendars: [] };
+      try {
+        const ots = await readReceipt(receipt);
+        const before = bitcoinClaims(parseProof(ots));
+        const r = await upgrade(ots, { ...defaultStampConfig(), signal, session });
+        throwIfAborted(signal);
+        const after = bitcoinClaims(parseProof(r.ots));
+        item.result = upgradeState(before, after, r);
+        item.bitcoinHeights = [...new Set(after.values())].sort((a, b) => a - b);
+        item.calendars = r.calendars;
+        item.unknownCalendars = r.unknownCalendars;
+        if (r.changed) {
+          await writeNew(outputs[i]!, r.ots);
+          item.output = outputs[i]!;
+        }
+      } catch (e) {
+        if (isAbort(e)) throw e;
+        // Core parser messages are fixed, path-free text shared with the browser.
+        item.error = e instanceof UnalteredError ? e.message : safeError(e);
       }
-    } catch (e) {
-      if (isAbort(e)) throw e;
-      // Core parser messages are fixed, path-free text shared with the browser.
-      item.error = e instanceof UnalteredError ? e.message : safeError(e);
+      items.push(item);
     }
-    items.push(item);
+  } catch (e) {
+    // Receipts already upgraded stay (each is complete). Name them, or a re-run only says the output exists.
+    for (const it of items) if (it.output) io.err(`note: wrote ${it.output} before the interrupt\n`);
+    throw e;
   }
 
   const failed = items.some((it) => it.error !== undefined || it.result === 'CALENDAR_FAILED' || it.result === 'UNKNOWN_CALENDAR');
@@ -204,6 +236,15 @@ export async function upgradeCommand(args: readonly string[], io: CliIO, signal?
   return failed ? 8 : pending ? 2 : 0;
 }
 
+/**
+ * For a core that does not report colorProfileRemoved: PNG names the profile, but JPEG's APP2 label also covers
+ * multi-picture data, so the ICC marker must be in the input as well.
+ */
+function removedColorProfile(removed: readonly string[], input: Uint8Array): boolean {
+  if (removed.includes('Colour profile')) return true;
+  return removed.includes('Colour profile / multi-picture data (APP2)') && Buffer.from(input).includes('ICC_PROFILE\0');
+}
+
 export async function cleanCommand(args: readonly string[], io: CliIO, signal?: AbortSignal): Promise<number | null> {
   const parsed = options(args);
   if (!parsed || parsed.rest.length !== 2) return null;
@@ -221,9 +262,10 @@ export async function cleanCommand(args: readonly string[], io: CliIO, signal?: 
   // The type is read first so that a large file of an unsupported type is never loaded.
   const { kind, head } = await fileKind(file);
   let outcome: StripOutcome;
+  let input = head;
   if (!CLEANABLE.has(kind)) outcome = await stripMetadata(new Blob([head]), signal);
   else if (size > MAX_STRIP_BYTES) outcome = { kind: 'rejected', reason: 'The file is too large to clean (256 MiB limit).' };
-  else outcome = await stripMetadata(new Blob([await readUnchanged(file, MAX_STRIP_BYTES)]), signal);
+  else outcome = await stripMetadata(new Blob([(input = await readUnchanged(file, MAX_STRIP_BYTES))]), signal);
 
   if (outcome.kind !== 'cleaned') {
     if (parsed.json) io.out(JSON.stringify({ format: 'UNALTERED-CLEAN/1', status: outcome.kind.toUpperCase(), reason: outcome.reason }, null, 2) + '\n');
@@ -231,16 +273,23 @@ export async function cleanCommand(args: readonly string[], io: CliIO, signal?: 
     return outcome.kind === 'unsupported' ? 3 : 4;
   }
   const data = new Uint8Array(await outcome.output.arrayBuffer());
+  const digest = toHex(digestOf(data));
+  await deliverSignals();
   throwIfAborted(signal);
   await writeNew(out, data);
+  await deliverSignals();
+  if (signal?.aborted) {
+    // Interrupted while writing: the copy is complete, but an interrupted run leaves no output. We created it just now.
+    await unlink(out).catch(() => undefined);
+    throwIfAborted(signal);
+  }
 
-  const digest = toHex(sha256(data));
   const removed = outcome.removed.map(plain);
-  const colorProfileRemoved = (outcome as { colorProfileRemoved?: boolean }).colorProfileRemoved === true;
+  const colorProfileRemoved = (outcome as { colorProfileRemoved?: boolean }).colorProfileRemoved ?? removedColorProfile(outcome.removed, input);
   const notes: string[] = [];
   if (outcome.orientation !== undefined && outcome.orientation !== 1) notes.push('The original was stored rotated; the cleaned copy may be displayed differently.');
   if (colorProfileRemoved) notes.push('A colour profile was removed; colours may look different.');
-  notes.push('Only hidden metadata is removed. What the picture or recording itself shows or says is unchanged.');
+  notes.push(`Only hidden metadata is removed. What the picture or recording itself shows or says is unchanged${colorProfileRemoved ? ', apart from how its colours may be displayed' : ''}.`);
   if (parsed.json) {
     io.out(JSON.stringify({ format: 'UNALTERED-CLEAN/1', status: 'CLEANED', type: outcome.format, output: out, sha256: digest, bytes: data.length, removed, orientation: outcome.orientation ?? null, colorProfileRemoved, notes }, null, 2) + '\n');
   } else {

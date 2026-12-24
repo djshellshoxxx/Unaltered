@@ -12,7 +12,8 @@ import { collectAttestations, parseProof, serializeProof } from '../../src/core/
 import type { TsNode } from '../../src/core/ots/types';
 import { upgradedName } from '../../src/ui/download';
 import { calendar, makeHeader, routerFetch } from '../helpers/chain';
-import { makeJpeg } from '../helpers/images';
+import { makeWav } from '../helpers/audio';
+import { makeJpeg, makePng } from '../helpers/images';
 
 const HOSTS = ['alice.btc.calendar.opentimestamps.org', 'bob.btc.calendar.opentimestamps.org', 'finney.calendar.eternitywall.com'];
 const sha = (data: string | Uint8Array): Uint8Array => new Uint8Array(createHash('sha256').update(data).digest());
@@ -153,6 +154,21 @@ describe('cli stamp', () => {
     expect(r.out).toContain('NOT WRITTEN');
     expect(readFileSync(`${b}.ots`, 'utf8')).toBe('theirs');
     expect(parseProof(readFileSync(`${a}.ots`)).digest).toEqual(sha('abc'));
+    expect(r.out).toContain('status: PARTIAL');
+    expect(r.out).toContain('Stamp the files marked NOT WRITTEN again.');
+  });
+
+  it.each([[false], [true]])('does not call anything pending when no receipt was written (json %s)', async (json) => {
+    const d = tmp();
+    const a = put(d, 'a.jpg', makeJpeg({ exif: { gps: true } }));
+    network((url) => { if (url.host === HOSTS[0]) writeFileSync(`${a}.ots`, 'theirs'); return null; }, ...allCalendars());
+    const r = await cli(['stamp', ...(json ? ['--json'] : []), a]);
+    expect(r.code).toBe(8);
+    if (json) expect(JSON.parse(r.out)).toMatchObject({ status: 'NOT_WRITTEN', items: [{ written: false }] });
+    else expect(r.out).toContain('status: NOT_WRITTEN');
+    expect(r.out).not.toMatch(/PENDING|upgrade|Keep each file/);
+    expect(r.out).toContain('stamp again');
+    expect(r.err).not.toContain('covers the file');
   });
 
   it('notes hidden metadata without cleaning anything', async () => {
@@ -257,6 +273,38 @@ describe('cli upgrade', () => {
     expect(readFileSync(join(d, 'taken.upgraded.ots'), 'utf8')).toBe('keep me');
   });
 
+  it('only lists a failed calendar when the receipt is otherwise answered', async () => {
+    const two = (content: string): Uint8Array => {
+      const digest = sha(content);
+      return serializeProof({ digest, root: { msg: digest, attestations: HOSTS.slice(0, 2).map((h) => ({ kind: 'pending' as const, uri: `https://${h}` })), children: [] } });
+    };
+    const d = tmp();
+    network(calendar(HOSTS[0]!), calendar(HOSTS[1]!, { onTimestamp: () => { throw new Error('down'); } }));
+    const pending = await cli(['upgrade', put(d, 'p.ots', two('p'))]);
+    expect(pending.code).toBe(2);
+    expect(pending.out).toContain(': failed (');
+    network(confirm(), calendar(HOSTS[1]!, { onTimestamp: () => { throw new Error('down'); } }));
+    const added = await cli(['upgrade', put(d, 'b.ots', two('b'))]);
+    expect(added.code).toBe(0);
+    expect(added.out).toContain(': failed (');
+  });
+
+  it.each([['SIGINT', 130], ['SIGTERM', 143]] as const)('stops on %s during a lookup and names what it already wrote', async (name, code) => {
+    const controller = new AbortController();
+    const route = routerFetch(confirm());
+    vi.stubGlobal('fetch', ((input: RequestInfo | URL, init?: RequestInit) => {
+      if (new URL(String(input)).host === HOSTS[0]) return route(input, init);
+      return new Promise((_resolve, reject) => {
+        init!.signal!.addEventListener('abort', () => reject(new Error('aborted')), { once: true });
+        controller.abort(name);
+      });
+    }) as typeof fetch);
+    const d = tmp();
+    const r = await cli(['upgrade', '--json', put(d, 'a.ots', pendingReceipt('a')), put(d, 'b.ots', pendingReceipt('b', `https://${HOSTS[1]}`))], controller.signal);
+    expect(r).toEqual({ code, out: '', err: `note: wrote ${join(d, 'a.upgraded.ots')} before the interrupt\nerror: cancelled\n` });
+    expect(readdirSync(d).sort()).toEqual(['a.ots', 'a.upgraded.ots', 'b.ots']);
+  });
+
   it('refuses duplicate receipts and stops when interrupted', async () => {
     const d = tmp();
     const f = put(d, 'a.ots', pendingReceipt('a'));
@@ -287,6 +335,28 @@ describe('cli clean', () => {
 
     const json = await cli(['clean', '--json', input, join(d, 'c2.jpg')]);
     expect(JSON.parse(json.out)).toMatchObject({ format: 'UNALTERED-CLEAN/1', status: 'CLEANED', type: 'jpeg', orientation: 6, sha256: toHex(sha(cleaned)) });
+  });
+
+  it.each([
+    ['PNG', makePng({ icc: true })], ['JPEG', makeJpeg({ icc: true })],
+  ])('says so when a colour profile was removed from a %s', async (_type, bytes) => {
+    const d = tmp();
+    const input = put(d, 'p', bytes);
+    const json = await cli(['clean', '--json', input, join(d, 'c1')]);
+    const j = JSON.parse(json.out) as { colorProfileRemoved: boolean; notes: string[] };
+    expect(j.colorProfileRemoved).toBe(true);
+    expect(j.notes.join('\n')).toContain('A colour profile was removed');
+    const text = await cli(['clean', input, join(d, 'c2')]);
+    expect(text.out).toContain('note: A colour profile was removed');
+    expect(text.out).toContain('apart from how its colours may be displayed');
+  });
+
+  it('claims no colour profile removal for other APP2 data', async () => {
+    const d = tmp();
+    const plain = makeJpeg();
+    const mpf = concat(plain.subarray(0, 2), fromHex('ffe200084d5046004d4d'), plain.subarray(2));
+    const r = await cli(['clean', '--json', put(d, 'm.jpg', mpf), join(d, 'c')]);
+    expect(JSON.parse(r.out)).toMatchObject({ removed: ['Colour profile / multi-picture data (APP2)'], colorProfileRemoved: false });
   });
 
   it('never overwrites, not even the input', async () => {
@@ -382,5 +452,46 @@ describe.runIf(process.platform === 'linux')('cli process signals', () => {
     child.stdout.once('data', () => child.kill(name));
     const code = await new Promise<number | null>((resolve) => child.on('close', resolve));
     expect({ code, err }).toEqual({ code: expected, err: 'error: cancelled\n' });
+  }, 15_000);
+});
+
+// The preload raises a real signal at a point where clean cannot see it yet: after stripping, or during the write.
+const RAISE_BEFORE_WRITE = `
+const read = Blob.prototype.arrayBuffer;
+Blob.prototype.arrayBuffer = function () {
+  if (this.type === 'audio/wav') process.kill(process.pid, process.env.RAISE);
+  return read.call(this);
+};`;
+const RAISE_DURING_WRITE = `
+import fs from 'node:fs/promises';
+import { syncBuiltinESMExports } from 'node:module';
+const open = fs.open;
+fs.open = async (path, flags, ...rest) => {
+  const fh = await open(path, flags, ...rest);
+  if (flags === 'wx') {
+    const write = fh.writeFile.bind(fh);
+    fh.writeFile = async (data) => { await write(data); process.kill(process.pid, process.env.RAISE); };
+  }
+  return fh;
+};
+syncBuiltinESMExports();`;
+
+describe.runIf(process.platform === 'linux')('cli clean process signals', () => {
+  it.each([
+    ['SIGINT', 130, 'before the write', RAISE_BEFORE_WRITE], ['SIGTERM', 143, 'before the write', RAISE_BEFORE_WRITE],
+    ['SIGINT', 130, 'during the write', RAISE_DURING_WRITE], ['SIGTERM', 143, 'during the write', RAISE_DURING_WRITE],
+  ] as const)('exits on %s with %i %s and leaves no output', async (name, expected, _when, preload) => {
+    const d = tmp();
+    const bundle = join(d, 'cli.mjs');
+    await build({ entryPoints: ['src/cli/main.ts'], outfile: bundle, bundle: true, platform: 'node', format: 'esm' });
+    const input = put(d, 'a.wav', makeWav());
+    const child = spawn(process.execPath, ['--import', put(d, 'raise.mjs', preload), bundle, 'clean', input, join(d, 'out.wav')], { env: { ...process.env, RAISE: name }, timeout: 8000, killSignal: 'SIGKILL' });
+    let out = '';
+    let err = '';
+    child.stdout.on('data', (c: Buffer) => { out += c.toString(); });
+    child.stderr.on('data', (c: Buffer) => { err += c.toString(); });
+    const code = await new Promise<number | null>((resolve) => child.on('close', resolve));
+    expect({ code, out, err }).toEqual({ code: expected, out: '', err: 'error: cancelled\n' });
+    expect(existsSync(join(d, 'out.wav'))).toBe(false);
   }, 15_000);
 });

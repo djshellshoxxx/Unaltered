@@ -47,9 +47,10 @@ options, before the paths (not hash or evidence): --json prints JSON (verify: th
   -- ends options, so a following path may start with --
 exit codes for hash: 0 every file hashed, 1 usage/other
 exit codes for stamp: 0 receipts written (pending), 6 too few calendars accepted (nothing written),
-  8 a receipt could not be written, 1 usage/other
+  8 a receipt could not be written (status PARTIAL, or NOT_WRITTEN if none was), 1 usage/other
 exit codes for upgrade: 0 every receipt has Bitcoin data, 2 none failed but some still pending,
-  8 a receipt or calendar failed, 1 usage/other
+  8 a receipt failed (no calendar answered, only unknown calendars, or an error); a single failed calendar
+  is only listed, 1 usage/other
 exit codes for clean: 0 cleaned copy written, 3 unsupported type, 4 rejected file, 1 usage/other
 exit codes for verify: 0 verified, 2 pending, 3 file differs, 4 invalid receipt, 5 sources disagree, 6 unreachable, 1 usage/other
 exit codes for batch: 0 every file verified, 2 none failed but some pending, 8 one or more not verified, 1 usage/other

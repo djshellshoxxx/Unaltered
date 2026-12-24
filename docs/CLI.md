@@ -30,7 +30,7 @@ node dist/unaltered-cli-0.3.1.mjs verify-offline "example.pdf" "example.pdf.ots"
 
 - **hash:** compute the local SHA-256 digest of one or more files, in `sha256sum` format. Does not create a timestamp.
 - **stamp:** submit 1-50 files in one batch to the built-in calendars (at least 2 must accept) and write `<file>.ots` next to each. Nothing is overwritten. The receipt is **pending, not yet proof**, and covers the file as is. Keep file and receipt, and run `upgrade` later.
-- **upgrade:** ask the calendars for Bitcoin data and write `<name>.upgraded.ots` beside each receipt that changed. The input is not modified. Upgrading is **not** verification: run `verify` next.
+- **upgrade:** ask the calendars for Bitcoin data and write `<name>.upgraded.ots` beside each receipt that changed. The input is not modified. A failed calendar is listed, but does not change the exit code if the receipt has Bitcoin data or another calendar answered. If interrupted, receipts already upgraded stay and are named on stderr. Upgrading is **not** verification: run `verify` next.
 - **clean:** write a copy of a JPEG, PNG, WAV or MP3 without hidden metadata (256 MiB limit) and print its SHA-256. It removes metadata only, not anything visible or audible in the content. Stamp the cleaned copy if that is what you will share.
 - **verify:** check file/receipt binding and available Bitcoin evidence. Defaults to `<file>.ots` if receipt is omitted. `--json` provides machine-readable results.
 - **inspect:** parse and summarize receipt data offline. A successful inspection is **not** verification.
@@ -49,10 +49,10 @@ For `stamp`, `upgrade`, `clean`, `verify`, `batch`, `inspect` and `verify-offlin
 | hash | 0 | Every file hashed |
 | stamp | 0 | Receipts written (pending) |
 | stamp | 6 | Too few calendars accepted; nothing written |
-| stamp | 8 | A receipt could not be written; the others were kept |
+| stamp | 8 | A receipt could not be written; the others were kept (status `PARTIAL`, or `NOT_WRITTEN` if none was) |
 | upgrade | 0 | Every receipt has Bitcoin data (not verified) |
 | upgrade | 2 | None failed, some still pending |
-| upgrade | 8 | A receipt, calendar or write failed, or unknown calendar only |
+| upgrade | 8 | A receipt failed: no calendar answered for it, only unknown calendars, or a read or write error |
 | clean | 0 | Cleaned copy written |
 | clean | 3 | Unsupported type; nothing written |
 | clean | 4 | Rejected file; nothing written |
