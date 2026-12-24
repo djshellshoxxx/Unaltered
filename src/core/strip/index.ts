@@ -1,8 +1,8 @@
 // stripMetadata (SPEC 5.2): allowlist rewriters for JPEG, PNG, WAV and MP3. Digest must be computed over `output`.
 import { UnalteredError } from '../errors';
-import { awaitAbortable } from '../hash/stream';
+import { cleanInWorker } from './worker-client'; // before ./clean: bundle order decides the download size (scripts/build.mjs)
 import { cleanBytes, type CleanFormat } from './clean';
-import { detectBlob } from './detect';
+import { detectBlob, readBlob } from './detect';
 
 export type { CleanFormat } from './clean';
 
@@ -30,9 +30,13 @@ export async function stripMetadata(blob: Blob, signal?: AbortSignal): Promise<S
     return { kind: 'unsupported', reason: 'This file type may contain hidden data we cannot remove.' };
   }
   if (blob.size > MAX_STRIP_BYTES) return { kind: 'rejected', reason: 'This file is too large to clean safely in the browser.' };
-  const bytes = new Uint8Array(await awaitAbortable(blob.arrayBuffer(), signal));
-  if (signal?.aborted) throw new UnalteredError('ABORTED', 'Cancelled.');
-  const result = cleanBytes(kind, bytes);
+  let result = await cleanInWorker(blob, kind, signal);
+  if (!result) {
+    // No worker, or one that could not read the file: the same decision on this thread (Node and the CLI always end here).
+    const bytes = await readBlob(blob, signal);
+    if (signal?.aborted) throw new UnalteredError('ABORTED', 'Cancelled.');
+    result = cleanBytes(kind, bytes);
+  }
   if (result.kind !== 'cleaned') return result;
   const { output, ...report } = result;
   return { ...report, format: kind, output: new Blob([output as BlobPart], { type: MIME[kind] }) };

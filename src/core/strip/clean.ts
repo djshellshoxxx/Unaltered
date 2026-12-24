@@ -1,4 +1,4 @@
-// The cleaning decision for one supported file, without any browser API.
+// The cleaning decision for one supported file. The worker and the page's own thread both run exactly this.
 import { cleanMp3, cleanWav, selfCheckAudio } from './audio';
 import { cleanJpeg } from './jpeg';
 import { cleanPng } from './png';

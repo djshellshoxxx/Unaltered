@@ -77,6 +77,10 @@ async function bundle(entry, define) {
     charset: 'ascii',
     sourcemap: false,
     define,
+    // Only orders the modules; no code uses an undeclared name that this one exports. gzip looks back 32 KiB: with the
+    // cleaners first, the page's copy directly follows the worker's (the end of the source inlined in hasher.ts), which
+    // saves about 8 KiB of the NFR-3 budget.
+    inject: entry === 'src/main.ts' ? ['src/core/strip/index.ts'] : [],
     logLevel: 'error',
   });
   if (res.outputFiles.length !== 1) throw new Error('unexpected esbuild output');
@@ -88,8 +92,9 @@ async function bundle(entry, define) {
 // loaded from its own URL would take its CSP only from HTTP headers, which static hosts do not send, and
 // `new Worker(url)` has no integrity check (SR-1, SR-3).
 const workerJs = await bundle('src/core/hash/hasher.worker.ts', {});
-const qrWorkerJs = await bundle('src/core/archive/qr-scan.worker.ts', {});
-const mainSingle = await bundle('src/main.ts', { __WORKER_URL__: 'null', __WORKER_INLINE__: JSON.stringify(workerJs), __FAVICON_BASE64__: JSON.stringify(faviconBase64), __QR_WORKER_INLINE__: JSON.stringify(qrWorkerJs) });
+// The second worker also cleans files (ADR-016). It is started through hasher.ts's makeQrWorker, hence the define's name.
+const mediaWorkerJs = await bundle('src/core/strip/media.worker.ts', {});
+const mainSingle = await bundle('src/main.ts', { __WORKER_URL__: 'null', __WORKER_INLINE__: JSON.stringify(workerJs), __FAVICON_BASE64__: JSON.stringify(faviconBase64), __QR_WORKER_INLINE__: JSON.stringify(mediaWorkerJs) });
 const mainMulti = mainSingle;
 const cliJs = (
   await build({ absWorkingDir: root, entryPoints: ['src/cli/main.ts'], bundle: true, write: false, format: 'esm', target: 'node22', platform: 'node', minify: true, legalComments: 'none', charset: 'ascii', logLevel: 'error', banner: { js: `#!/usr/bin/env node\n${licenseBanner}` } })
