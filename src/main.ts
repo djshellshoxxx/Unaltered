@@ -12,6 +12,8 @@ import { mountVerify, type VerifyView } from './ui/views/verify';
 function frameBust(): boolean {
   // A meta CSP cannot set frame-ancestors (SR-1), so refuse to run inside someone else's page.
   if (window.top !== window.self) {
+    // The rest of the static page is never translated here and leads nowhere useful inside a frame.
+    for (const n of document.querySelectorAll('#skip, header, footer, #site-intro, #site-guide')) n.remove();
     const main = document.getElementById('app');
     if (main) {
       clear(main);

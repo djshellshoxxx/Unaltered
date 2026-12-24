@@ -99,4 +99,6 @@ test('the refusal to run inside a frame is shown in the reader’s language', as
   const frame = page.frameLocator('iframe');
   await expect(frame.getByRole('alert')).toContainText('dentro de otra página');
   await expect(frame.locator('html')).toHaveAttribute('lang', 'es');
+  // Nothing English may be left around the alert while the page is marked as Spanish.
+  await expect(frame.locator('#skip, header, footer, #site-intro, #site-guide')).toHaveCount(0);
 });
