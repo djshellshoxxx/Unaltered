@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto';
+import { readdirSync, readFileSync } from 'node:fs';
 import { sha256 } from '@noble/hashes/sha2.js';
 import fc from 'fast-check';
 import { describe, expect, it } from 'vitest';
@@ -61,8 +62,15 @@ describe('FileSha256', () => {
   it('wipes the state after the digest and refuses further use', () => {
     const h = new FileSha256().update(pattern(200));
     h.digest();
-    expect([h.A, h.B, h.C, h.D, h.E, h.F, h.G, h.H]).toEqual([0, 0, 0, 0, 0, 0, 0, 0]);
+    expect(Array.from(h['state'].words)).toEqual([0, 0, 0, 0, 0, 0, 0, 0]);
     expect(() => h.update(pattern(1))).toThrow();
     expect(() => h.digest()).toThrow();
+  });
+
+  it('needs only the approved sha2 entry point of the library (NFR-2, docs/DEPENDENCIES.md)', () => {
+    const src = new URL('../../src/', import.meta.url);
+    const imports = readdirSync(src, { recursive: true, encoding: 'utf8' }).filter((f) => f.endsWith('.ts'))
+      .flatMap((f) => readFileSync(new URL(f.replaceAll('\\', '/'), src), 'utf8').match(/(?<=from ')@noble\/hashes[^']*/g) ?? []);
+    expect([...new Set(imports)]).toEqual(['@noble/hashes/sha2.js']);
   });
 });
