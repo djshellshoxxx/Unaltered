@@ -133,23 +133,31 @@ test('a refused addition does not cancel a running scan', async ({ page }) => {
   await page.evaluate(() => {
     const read = File.prototype.arrayBuffer;
     File.prototype.arrayBuffer = function (): Promise<ArrayBuffer> {
-      if (!this.name.startsWith('part-1')) return read.call(this);
+      if (!/^part-[01]/.test(this.name)) return read.call(this);
       return new Promise<ArrayBuffer>(resolve => {
+        (window as unknown as { held: string }).held = this.name;
         (window as unknown as { release: () => void }).release = () => { void read.call(this).then(resolve); };
       });
     };
   });
+  const reading = (name: string): Promise<void> => expect.poll(() => page.evaluate(() => (window as unknown as { held?: string }).held)).toBe(name);
+  const release = (): Promise<void> => page.evaluate(() => { (window as unknown as { release: () => void }).release(); });
   const panel = page.locator('.archival-recovery');
   await page.getByLabel('Choose QR images or binary frame files')
     .setInputFiles(frames.map((frame, i) => bin(`part-${i}.bin`, frame)));
   await recover(page);
-  await expect(panel.locator('progress')).toBeVisible();
+  await reading('part-0.bin');
   await page.getByLabel('Add more QR images or frame files')
     .setInputFiles(Array.from({ length: 65 }, (_, i) => bin(`extra-${i}.bin`, frames[0]!)));
   await expect(panel.locator('[role=status]')).toContainText('Choose up to 64');
   await expect(panel.locator('progress')).toBeVisible();
-  await page.evaluate(() => { (window as unknown as { release: () => void }).release(); });
+  // The next file must not wipe out the reason before anyone can read it.
+  await release();
+  await reading('part-1.bin');
+  await expect(panel.locator('[role=status]')).toContainText('Choose up to 64');
+  await release();
   await expect(panel.locator('a[download]')).toHaveCount(1);
+  await expect(panel.locator('[role=status]')).not.toContainText('Choose up to 64');
 });
 
 test('two printings and conflicting copies are named, and yield no receipt', async ({ page }) => {

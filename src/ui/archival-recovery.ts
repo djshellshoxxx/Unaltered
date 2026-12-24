@@ -173,7 +173,8 @@ export function archivalRecoveryPanel(): { root: HTMLElement; relabel(): void; d
     try {
       for (const [index, entry] of pending.entries()) {
         entry.state = 'reading'; renderList();
-        show('archive.scanning', { index: index + 1, total: pending.length });
+        // A refusal shown during the run stays readable until the run ends; the progress bar still moves.
+        if (index === 0 || shown[0] === 'archive.scanning') show('archive.scanning', { index: index + 1, total: pending.length });
         try {
           const frames = await readFrames(entry.file, owned.signal);
           if (!current()) return;
