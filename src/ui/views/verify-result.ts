@@ -2,6 +2,7 @@
 import { createVerificationReportJson } from '../../core/reports/verification';
 import { groupHex } from '../../core/bytes';
 import { UnalteredError } from '../../core/errors';
+import { isBuiltInCalendar } from '../../core/ots/calendar';
 import { LIMITS } from '../../core/ots/types';
 import type { VerifyReport, VerifyState } from '../../core/ots/verify';
 import { coreText } from '../core-text';
@@ -44,9 +45,21 @@ export function reportTitleKey(state: VerifyState, fromLink: boolean): StringKey
   return (fromLink ? LINK_TITLE[state] : undefined) ?? TITLE[state];
 }
 
+/** SPEC section 6: a pending calendar that this app never contacts is shown as unknown. */
+export function calendarList(uris: readonly string[]): string {
+  return uris.map((url) => (isBuiltInCalendar(url) ? url : t('verify.d.unknownCalendar', { url }))).join(', ');
+}
+
+export function bodyKey(r: VerifyReport, fromLink: boolean): StringKey {
+  const pending = r.state === 'PENDING' ? r.pendingCalendars : undefined;
+  // "Upgrade later" cannot help when this app contacts none of the receipt's calendars.
+  if (pending?.length && !pending.some(isBuiltInCalendar)) return fromLink ? 'verify.link.PENDING.unknown' : 'verify.body.PENDING.unknown';
+  return (fromLink ? LINK_BODY[r.state] : undefined) ?? BODY[r.state];
+}
+
 export function renderReport(r: VerifyReport, hex: string, fromLink: boolean, owner?: object): HTMLElement {
   const title = reportTitleKey(r.state, fromLink);
-  const linkBody = fromLink ? LINK_BODY[r.state] : undefined;
+  const linkBody = fromLink && LINK_BODY[r.state] !== undefined;
   const detailRows: Node[] = [
     el('dt', {}, t('verify.d.fingerprint')),
     el('dd', {}, el('code', { class: 'digest' }, groupHex(hex)), fromLink ? el('span', { class: 'muted' }, ` ${t('verify.d.fromLink')}`) : null),
@@ -64,13 +77,13 @@ export function renderReport(r: VerifyReport, hex: string, fromLink: boolean, ow
     );
   }
   if (r.pendingCalendars && r.pendingCalendars.length > 0) {
-    detailRows.push(el('dt', {}, t('verify.d.calendars')), el('dd', {}, r.pendingCalendars.join(', ')));
+    detailRows.push(el('dt', {}, t('verify.d.calendars')), el('dd', {}, calendarList(r.pendingCalendars)));
   }
   const card = el(
     'div',
     { class: `result result-${r.state}`, role: 'status' },
     el('div', { class: 'result-head' }, el('span', { class: 'icon', 'aria-hidden': 'true' }, ICON[r.state]), el('h3', {}, t(title))),
-    el('p', {}, t(linkBody ?? BODY[r.state])),
+    el('p', {}, t(bodyKey(r, fromLink))),
     // The core detail describes a file; the link-specific body replaces it.
     r.state !== 'VERIFIED' && !linkBody && r.detail ? el('p', { class: 'muted' }, coreText(r.detail)) : null,
     failedSources(r),

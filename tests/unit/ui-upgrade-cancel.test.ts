@@ -72,7 +72,8 @@ describe('upgrade lifecycle', () => {
     choose();
     button(t('upgrade.run'))!.focus();
     await run();
-    expect(doc.activeElement).toBe(button(t('common.cancel')));
+    // Not on Cancel: a held Enter would then run and cancel in turn.
+    expect(doc.activeElement).toBe(root.querySelector('.upgrade-result'));
     button(t('common.cancel'))!.dispatch('click');
     expect(doc.activeElement).toBe(button(t('upgrade.run')));
   });

@@ -8,6 +8,7 @@ import { LIMITS } from '../../core/ots/types';
 import { parseSavedHeaderEvidence } from '../../core/reports/verification';
 import { coreText } from '../core-text';
 import { announce, dropZone, el, formatBytes, setChildren, type Child } from '../dom';
+import { focusOn, ignoreRepeat, settleFocus, waitAt } from '../run-focus';
 import { t, type StringKey } from '../strings';
 
 // Deliberately none of these is the online check mark.
@@ -78,10 +79,10 @@ export function createOfflinePanel(owner: HTMLElement): OfflinePanel {
   }
 
   function choice(value: Source, key: StringKey): HTMLElement {
-    return el('label', {},
+    return el('label', { class: 'check' },
       el('input', { type: 'radio', name: 'offline-source', id: `offline-source-${value}`, value, checked: source === value,
         onchange: () => { source = value; reset(); renderInputs(); } }),
-      ' ', t(key), ' ');
+      el('span', {}, t(key)));
   }
 
   function renderInputs(): void {
@@ -98,14 +99,17 @@ export function createOfflinePanel(owner: HTMLElement): OfflinePanel {
     );
   }
 
+  function cancel(): void {
+    reset();
+    settleFocus(actions.querySelector('#offline-run'), {}, out);
+  }
+
   function renderActions(): void {
-    const hadFocus = actions.contains(document.activeElement);
     const ready = file !== null && receipt !== null && (source === 'report' ? saved !== null : Object.values(typed).every((v) => v.trim() !== ''));
     setChildren(actions,
-      el('button', { id: 'offline-run', type: 'button', class: 'button primary', disabled: !ready || abort !== null, onclick: () => void run() }, t('offline.run')),
-      abort ? el('button', { id: 'offline-cancel', type: 'button', class: 'button', onclick: reset }, t('common.cancel')) : null,
+      el('button', { id: 'offline-run', type: 'button', class: 'button primary', disabled: !ready || abort !== null, onclick: () => void run(), onkeydown: ignoreRepeat }, t('offline.run')),
+      abort ? el('button', { id: 'offline-cancel', type: 'button', class: 'button', onclick: cancel }, t('common.cancel')) : null,
     );
-    if (hadFocus) actions.querySelector<HTMLElement>(abort ? '#offline-cancel' : '#offline-run')?.focus();
   }
 
   async function run(): Promise<void> {
@@ -117,7 +121,9 @@ export function createOfflinePanel(owner: HTMLElement): OfflinePanel {
     abort = controller;
     const operation = ++generation;
     const current = (): boolean => operation === generation && !controller.signal.aborted && out.isConnected;
+    const held = focusOn(actions);
     show({ kind: 'working' });
+    if (held) waitAt(out, held);
     renderActions();
     try {
       let evidence: TrustedHeaderEvidence;
@@ -144,7 +150,9 @@ export function createOfflinePanel(owner: HTMLElement): OfflinePanel {
     } finally {
       if (current()) {
         abort = null;
+        const waiting = focusOn(actions) ?? held;
         renderActions();
+        settleFocus(out.querySelector('h3') ?? actions.querySelector('#offline-run'), waiting, out);
       }
     }
   }

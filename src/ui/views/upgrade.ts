@@ -1,6 +1,6 @@
 // Receipt upgrade (FR-6): one receipt, or a whole batch from one stamp run. Upgrading never verifies anything.
 import { safeMessage, isAbort, UnalteredError } from '../../core/errors';
-import { createUpgradeSession, MAX_STAMP_FILES, upgrade, type CalendarResult, type UpgradeResult, type UpgradeSession } from '../../core/ots/calendar';
+import { createUpgradeSession, isBuiltInCalendar, MAX_STAMP_FILES, upgrade, type CalendarResult, type UpgradeResult, type UpgradeSession } from '../../core/ots/calendar';
 import { parseProof } from '../../core/ots/codec';
 import type { CalendarLiveness } from '../../core/ots/liveness';
 import { LIMITS } from '../../core/ots/types';
@@ -8,11 +8,12 @@ import { createStoredZip, uniqueNames } from '../../core/reports/stored-zip';
 import { coreText } from '../core-text';
 import { dropZone, el, formatBytes, setChildren, type Child } from '../dom';
 import { downloadLink, revokeOwner, upgradedName } from '../download';
+import { focusOn, ignoreRepeat, settleFocus, waitAt } from '../run-focus';
 import { stampConfigFromSettings } from '../state';
 import { t } from '../strings';
 import { referenceUpgradeInstructions } from './about';
 
-type ItemStatus = 'added' | 'present' | 'pending' | 'unanswered' | 'failed' | 'unknown' | 'unreadable' | 'invalid';
+type ItemStatus = 'added' | 'present' | 'pending' | 'unanswered' | 'failed' | 'off' | 'unknown' | 'unreadable' | 'invalid';
 interface Item {
   fileName: string;
   status: ItemStatus;
@@ -57,7 +58,21 @@ function statusOf(r: UpgradeResult): ItemStatus {
   if (r.status === 'bitcoin-confirmed') return r.bitcoinAdded ? 'added' : 'present';
   if (r.calendars.some((c) => c.unreadable)) return 'unanswered';
   if (r.calendars.some((c) => !c.ok)) return 'failed';
+  // An asked calendar gives the answer; the notes on the row name any that were skipped.
+  if (r.calendars.length > 0) return 'pending';
+  // Skipped calendars are either built in and switched off in Settings, or ones this app never contacts.
+  if (r.unknownCalendars.some(isBuiltInCalendar)) return 'off';
   return r.unknownCalendars.length > 0 ? 'unknown' : 'pending';
+}
+
+function skippedNotes(r: UpgradeResult): (HTMLElement | null)[] {
+  // A receipt with Bitcoin data needs no further calendar, so switching one on would not help it.
+  const off = r.status === 'bitcoin-confirmed' ? [] : r.unknownCalendars.filter(isBuiltInCalendar);
+  const unknown = r.unknownCalendars.filter((url) => !isBuiltInCalendar(url));
+  return [
+    off.length > 0 ? el('p', { class: 'warn' }, t('upgrade.switchedOff', { hosts: off.join(', ') })) : null,
+    unknown.length > 0 ? el('p', { class: 'warn' }, t('upgrade.unknownCalendar', { hosts: unknown.join(', ') })) : null,
+  ];
 }
 
 /** The output name can equal the input name, so "keep both" then needs a second folder. */
@@ -94,7 +109,6 @@ export function createUpgradePanel(): UpgradePanel {
   }
 
   function renderControls(): void {
-    const hadActionFocus = actions.contains(document.activeElement);
     const size = files.reduce((sum, f) => sum + f.size, 0);
     heading.textContent = t('upgrade.title');
     intro.textContent = t('upgrade.intro');
@@ -112,10 +126,9 @@ export function createUpgradePanel(): UpgradePanel {
       files.length > 1 ? el('p', { class: 'picked' }, t('upgrade.picked', { count: files.length, size: formatBytes(size) })) : null,
     );
     setChildren(actions,
-      el('button', { id: 'upgrade-run', type: 'button', class: 'button primary', disabled: !files.length || abort !== null, onclick: () => void run() }, t('upgrade.run')),
+      el('button', { id: 'upgrade-run', type: 'button', class: 'button primary', disabled: !files.length || abort !== null, onclick: () => void run(), onkeydown: ignoreRepeat }, t('upgrade.run')),
       abort ? el('button', { id: 'upgrade-cancel', type: 'button', class: 'button', onclick: cancel }, t('common.cancel')) : null,
     );
-    if (hadActionFocus) actions.querySelector<HTMLElement>(abort ? '#upgrade-cancel' : '#upgrade-run')?.focus();
   }
 
   function cancel(): void {
@@ -130,6 +143,7 @@ export function createUpgradePanel(): UpgradePanel {
       finish(running);
     }
     renderControls();
+    settleFocus(actions.querySelector('#upgrade-run'), {}, out);
   }
 
   async function run(): Promise<void> {
@@ -142,7 +156,9 @@ export function createUpgradePanel(): UpgradePanel {
     // One session per run: receipts stamped together share a Merkle tip, so equal lookups are sent once.
     const session = createUpgradeSession();
     const batch: BatchRun | null = selected.length > 1 ? { kind: 'batch', total: selected.length, items: [], state: 'running', zip: null } : null;
+    const held = focusOn(actions);
     show(batch ?? { kind: 'working' });
+    if (held) waitAt(out, held);
     renderControls();
     try {
       if (!batch) {
@@ -175,7 +191,10 @@ export function createUpgradePanel(): UpgradePanel {
     } finally {
       if (current()) {
         abort = null;
+        const waiting = focusOn(actions) ?? held;
         renderControls();
+        // A batch answers in its progress line, one receipt in its notice; an error leaves neither.
+        settleFocus(out.querySelector('.upgrade-progress') ?? out.querySelector('.notice') ?? actions.querySelector('#upgrade-run'), waiting, out);
       }
     }
   }
@@ -210,7 +229,7 @@ export function createUpgradePanel(): UpgradePanel {
       el('span', {}, t(`upgrade.status.${item.status}`)),
       item.message ? el('p', { class: 'muted' }, coreText(item.message)) : null,
       // What concerns one receipt stays on its row: with up to 50 of them a shared note would not say which.
-      r && r.unknownCalendars.length > 0 ? el('p', { class: 'warn' }, t('upgrade.unknownCalendar', { hosts: r.unknownCalendars.join(', ') })) : null,
+      ...(r ? skippedNotes(r) : []),
       r?.calendars.some((c) => !c.ok && !c.unreadable) ? failureList(r.calendars.filter((c) => !c.ok && !c.unreadable)) : null,
       r?.changed ? el('p', { class: 'item-name' }, downloadFor(r, item.fileName, `receipt-${index}`)) : null,
     );
@@ -255,7 +274,9 @@ export function createUpgradePanel(): UpgradePanel {
     if (r.status === 'bitcoin-confirmed') {
       kids.push(el('p', { class: 'notice warn', role: 'status' }, t(r.bitcoinAdded ? 'upgrade.confirmed' : 'upgrade.alreadyConfirmed')));
     } else {
-      kids.push(el('p', { class: 'notice pending', role: 'status' }, t('upgrade.stillPending')));
+      // Without a single request "not confirmed yet" is not known, and waiting alone cannot help.
+      const notAsked = r.calendars.length === 0 && r.unknownCalendars.length > 0;
+      kids.push(el('p', { class: 'notice pending', role: 'status' }, t(notAsked ? `upgrade.status.${statusOf(r)}` : 'upgrade.stillPending')));
     }
     if (r.status !== 'bitcoin-confirmed' && r.calendars.some((c) => c.unreadable)) {
       kids.push(el('p', { class: 'notice pending' }, t('upgrade.unreadable')), livenessReport(r.calendars.filter((c) => c.unreadable)), referenceUpgradeInstructions());
@@ -266,7 +287,7 @@ export function createUpgradePanel(): UpgradePanel {
         el('p', { class: 'muted' }, t(reusesName(r, next.fileName) ? 'upgrade.sameName' : 'upgrade.newFile')),
       );
     }
-    if (r.unknownCalendars.length > 0) kids.push(el('p', { class: 'warn' }, t('upgrade.unknownCalendar', { hosts: r.unknownCalendars.join(', ') })));
+    kids.push(...skippedNotes(r));
     const failed = r.calendars.filter((c) => !c.ok);
     if (failed.length > 0) kids.push(failureList(failed));
     return kids;

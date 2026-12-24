@@ -8,6 +8,7 @@ import { serializeProof, serializeTree } from '../../src/core/ots/codec';
 import { LIVENESS_CANARIES } from '../../src/core/ots/liveness';
 import type { TsNode } from '../../src/core/ots/types';
 import { revokeAll } from '../../src/ui/download';
+import { restoreDefaults, settings } from '../../src/ui/state';
 import { setLang, t } from '../../src/ui/strings';
 import { mountVerify, type VerifyView } from '../../src/ui/views/verify';
 import { routerFetch } from '../helpers/chain';
@@ -280,5 +281,70 @@ describe('batch upgrade', () => {
     expect(out().textContent).toContain(t('upgrade.notVerification'));
     expect(links().map((a) => a.getAttribute('href'))).toEqual(hrefs);
     expect(requests).toHaveLength(1);
+  });
+});
+
+describe('a calendar that was not asked', () => {
+  afterEach(() => restoreDefaults());
+  const single = async (bytes: Uint8Array): Promise<string> => {
+    choose(fileOf('a.ots', bytes));
+    root.querySelector('#upgrade-run')!.dispatch('click');
+    await vi.waitFor(() => expect(out().querySelector('.notice')).not.toBeNull());
+    return out().textContent;
+  };
+  const pendingAt = (uri: string): Uint8Array => {
+    const digest = sha256(Uint8Array.of(9));
+    return serializeProof({ digest, root: { msg: digest, children: [], attestations: [{ kind: 'pending', uri }] } });
+  };
+
+  it('says that a built-in calendar is switched off in Settings, for one receipt', async () => {
+    const [a] = await stamped(1);
+    settings.calendars.delete(ALICE);
+    const text = await single(a!);
+    expect(requests).toHaveLength(0);
+    expect(text).toContain(t('upgrade.status.off'));
+    expect(text).toContain(t('upgrade.switchedOff', { hosts: ALICE }));
+    expect(text).not.toContain(t('upgrade.stillPending'));
+    expect(text).not.toContain(t('upgrade.unknownCalendar', { hosts: ALICE }));
+  });
+
+  it('says on each row whether a calendar is switched off or unknown', async () => {
+    const [a] = await stamped(1);
+    const [b] = await stamped(1, BOB, 5);
+    settings.calendars.delete(ALICE);
+    choose(fileOf('off.ots', a!), fileOf('elsewhere.ots', pendingAt('https://calendar.example.org')), fileOf('bob.ots', b!));
+    await run();
+    expect(statuses()).toEqual(['off', 'unknown', 'added']);
+    expect(items()[0]!.textContent).toContain(t('upgrade.switchedOff', { hosts: ALICE }));
+    expect(items()[0]!.textContent).not.toContain(t('upgrade.unknownCalendar', { hosts: ALICE }));
+    expect(items()[1]!.textContent).not.toContain('Settings');
+  });
+
+  it('does not say "not confirmed yet" for a receipt that only names unknown calendars', async () => {
+    const text = await single(pendingAt('https://calendar.example.org'));
+    expect(requests).toHaveLength(0);
+    expect(text).toContain(t('upgrade.status.unknown'));
+    expect(text).not.toContain(t('upgrade.stillPending'));
+  });
+
+  it('still says "not confirmed yet" when a calendar was asked', async () => {
+    answer = async () => pendingReply();
+    settings.calendars.delete(BOB);
+    const digest = sha256(Uint8Array.of(9));
+    const both = serializeProof({ digest, root: { msg: digest, children: [], attestations: [ALICE, BOB].map((uri) => ({ kind: 'pending' as const, uri })) } });
+    const text = await single(both);
+    expect(text).toContain(t('upgrade.stillPending'));
+    expect(text).toContain(t('upgrade.switchedOff', { hosts: BOB }));
+  });
+
+  it.each([['switched off', BOB], ['unknown', 'https://calendar.example.org']])('gives a row the answer of the calendar that was asked, not the %s one', async (_kind, skipped) => {
+    answer = async () => pendingReply();
+    settings.calendars.delete(BOB);
+    const digest = sha256(Uint8Array.of(9));
+    const both = serializeProof({ digest, root: { msg: digest, children: [], attestations: [ALICE, skipped].map((uri) => ({ kind: 'pending' as const, uri })) } });
+    choose(fileOf('a.ots', both), fileOf('b.ots', both));
+    await run();
+    expect(statuses()).toEqual(['pending', 'pending']);
+    expect(items()[0]!.textContent).toContain(skipped);
   });
 });

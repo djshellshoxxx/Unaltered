@@ -53,7 +53,7 @@ describe('share-link navigation', () => {
       const { navigate } = await start(`#h=${first}`);
       expect(views.setPrefill).toHaveBeenLastCalledWith(first);
       navigate(invalid);
-      expect(views.setPrefill).toHaveBeenLastCalledWith(null);
+      expect(views.setPrefill).toHaveBeenLastCalledWith(null, true);
     });
   }
   it('lets the Stamp cards catch up with Settings only when that view is shown', async () => {
@@ -62,6 +62,18 @@ describe('share-link navigation', () => {
     navigate('#stamp');
     expect(views.refreshSaveRows).toHaveBeenCalledOnce();
     expect(views.relabel).not.toHaveBeenCalled();
+  });
+  it('flags a damaged link once, not again when history returns to it', async () => {
+    const { navigate, document } = await start('#h=broken');
+    expect(views.setPrefill).toHaveBeenCalledExactlyOnceWith(null, true);
+    expect(document.title).toBe('Verify · Unaltered');
+    navigate('#about');
+    navigate('#h=broken');
+    expect(views.setPrefill).toHaveBeenCalledOnce();
+    navigate(`#h=${first}`);
+    expect(views.setPrefill).toHaveBeenLastCalledWith(first);
+    navigate('#h=broken');
+    expect(views.setPrefill).toHaveBeenLastCalledWith(null, true);
   });
   it('keeps the same share-link state across ordinary navigation and history', async () => {
     const { navigate } = await start(`#h=${first}`);

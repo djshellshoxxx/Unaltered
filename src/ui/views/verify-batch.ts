@@ -10,10 +10,11 @@ import { verifyBatch, type BatchResult } from '../../core/reports/batch-verify';
 import { coreText } from '../core-text';
 import { announce, dropZone, el, setChildren } from '../dom';
 import { downloadLink, receiptName, revokeOwner, upgradedName } from '../download';
+import { focusOn, ignoreRepeat, settleFocus, waitAt } from '../run-focus';
 import { verifyConfigFromSettings } from '../state';
 import { t } from '../strings';
 import { localNodeInstructions } from './about';
-import { BODY, failedSources, ICON, TITLE } from './verify-result';
+import { bodyKey, calendarList, failedSources, ICON, TITLE } from './verify-result';
 
 interface Run {
   kind: 'run';
@@ -77,12 +78,12 @@ function resultItem(item: BatchResult<BatchItem>): HTMLElement {
     el('div', { class: 'result-head' },
       el('span', { class: 'icon', 'aria-hidden': 'true' }, state ? ICON[state] : '✖'),
       el('span', {}, el('strong', {}, `${item.input.fileName}: `), t(state ? TITLE[state] : 'batch.error'))),
-    state ? el('p', {}, t(BODY[state])) : null,
+    report ? el('p', {}, t(bodyKey(report, false))) : null,
     detail ? el('p', { class: 'muted' }, coreText(detail)) : null,
     bitcoin ? el('p', {}, t('batch.block', { height: bitcoin.height })) : null,
     bitcoin ? el('p', {}, t('verify.d.noLater', { time: bitcoin.blockTimeUtc })) : null,
     bitcoin ? el('p', { class: 'muted' }, `${t('verify.d.sources')}: ${bitcoin.sourcesAgreeing.join(', ')}`) : null,
-    calendars?.length ? el('p', { class: 'muted' }, `${t('verify.d.calendars')}: ${calendars.join(', ')}`) : null,
+    calendars?.length ? el('p', { class: 'muted' }, `${t('verify.d.calendars')}: ${calendarList(calendars)}`) : null,
     report ? failedSources(report) : null,
   );
 }
@@ -193,9 +194,9 @@ export function mountBatch(owner: HTMLElement): BatchView {
   function renderActions(): void {
     setChildren(actions,
       el('p', {}, t('batch.selected', { files: files.length, receipts: receipts.length })),
-      el('button', { type: 'button', class: 'button primary', disabled: controller !== null || !files.length || !receipts.length,
-        onclick: () => void start() }, t('batch.run')),
-      controller ? el('button', { type: 'button', class: 'button', onclick: () => cancel() }, t('common.cancel')) : null,
+      el('button', { id: 'batch-run', type: 'button', class: 'button primary', disabled: controller !== null || !files.length || !receipts.length,
+        onclick: () => void start(), onkeydown: ignoreRepeat }, t('batch.run')),
+      controller ? el('button', { id: 'batch-cancel', type: 'button', class: 'button', onclick: () => cancel() }, t('common.cancel')) : null,
     );
   }
 
@@ -221,14 +222,14 @@ export function mountBatch(owner: HTMLElement): BatchView {
     cancel = () => {
       stop(previous ?? (run.results.length > 0 ? finish(run, 'cancelled') : { kind: 'cancelled' }));
       renderActions();
+      settleFocus(actions.querySelector('#batch-run'), {}, output);
     };
-    renderActions();
-    // The retry button is about to go; hold keyboard users at the results.
-    if (previous) {
-      output.setAttribute('tabindex', '-1');
-      output.focus();
-    }
+    // The retry or run button is about to go or be disabled; hold keyboard users at the results. The retry button goes
+    // for good, so its user is held even where a click does not focus it.
+    const held = focusOn(actions, output) ?? (previous ? { preventScroll: true } : null);
     show(run);
+    if (held) waitAt(output, held);
+    renderActions();
     // One set of explorer sources per run: receipts that share a block ask each explorer for it once.
     const cfg = verifyConfigFromSettings(abort.signal);
     try {
@@ -283,7 +284,9 @@ export function mountBatch(owner: HTMLElement): BatchView {
     } finally {
       if (operation === generation) {
         controller = null;
+        const waiting = focusOn(actions) ?? held;
         renderActions();
+        settleFocus(output.querySelector('.batch-summary') ?? actions.querySelector('#batch-run'), waiting, output);
       }
     }
   }

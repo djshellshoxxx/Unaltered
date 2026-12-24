@@ -9,6 +9,7 @@ import { awaitAbortable } from '../../core/hash/stream';
 import { verify, type VerifyReport } from '../../core/ots/verify';
 import { announce, dropZone, el, formatBytes, setChildren } from '../dom';
 import { revokeAll, revokeOwner } from '../download';
+import { focusOn, ignoreRepeat, settleFocus, waitAt } from '../run-focus';
 import { verifyConfigFromSettings } from '../state';
 import { coreText } from '../core-text';
 import { t } from '../strings';
@@ -22,7 +23,8 @@ export { renderReport };
 const HEX64 = /^[0-9a-f]{64}$/;
 
 export interface VerifyView {
-  setPrefill(hex: string | null): void;
+  /** `badLink`: the share link could not be used, which the view says until a file or a good link arrives. */
+  setPrefill(hex: string | null, badLink?: boolean): void;
   /** Re-renders every visible string in the current language from the retained state; never restarts work. */
   relabel(): void;
 }
@@ -31,7 +33,6 @@ export interface VerifyView {
 type Shown =
   | { kind: 'hashing'; progress: number }
   | { kind: 'sources' }
-  | { kind: 'evidence-limit' }
   | { kind: 'report'; report: VerifyReport; hex: string; fromLink: boolean; certificate: ArchivalCertificateView }
   | { kind: 'error'; message: string }
   | null;
@@ -41,6 +42,7 @@ export function mountVerify(root: HTMLElement): VerifyView {
   let file: File | null = null;
   let receipt: File | null = null;
   let prefill: string | null = null;
+  let badLink = false;
   let busy = false;
   let exporting = false;
   let abort: AbortController | null = null;
@@ -49,6 +51,9 @@ export function mountVerify(root: HTMLElement): VerifyView {
   const inputs = el('div', { class: 'inputs' });
   const actions = el('div', { class: 'actions' });
   const out = el('div', { class: 'verify-result', 'aria-live': 'polite' });
+  // Export messages have their own place, so that they never replace the shown result.
+  const exportOut = el('div', { class: 'export-result', 'aria-live': 'polite' });
+  let exportMessage: 'limit' | { error: string } | null = null;
   const upgradePanel = createUpgradePanel();
   const offlinePanel = createOfflinePanel(root);
   let shown: Shown = null;
@@ -65,14 +70,37 @@ export function mountVerify(root: HTMLElement): VerifyView {
     setChildren(out, render(next));
   }
 
-  // Supersedes any running verification: its result is discarded, so its hash worker and requests are stopped too.
-  function resetVerification(): void {
+  function renderExport(): void {
+    setChildren(exportOut, exportMessage ? el('p', { class: 'error', role: 'alert' }, exportMessage === 'limit' ? t('evidence.limit') : coreText(exportMessage.error)) : null);
+  }
+
+  function showExport(next: typeof exportMessage): void {
+    exportMessage = next;
+    renderExport();
+  }
+
+  // Supersedes a running check or export: its result is discarded, so its hash worker and requests are stopped too.
+  function stopWork(): void {
     generation++;
     busy = false;
     exporting = false;
     abort?.abort();
     abort = null;
+  }
+
+  function resetVerification(): void {
+    stopWork();
+    showExport(null);
     show(null);
+  }
+
+  // Cancelling an export leaves the shown result alone.
+  function cancel(): void {
+    const start = exporting ? '#verify-zip' : '#verify-run';
+    if (exporting) stopWork();
+    else resetVerification();
+    renderActions();
+    settleFocus(actions.querySelector(start), {}, out, exportOut);
   }
 
   function renderInputs(): void {
@@ -88,7 +116,8 @@ export function mountVerify(root: HTMLElement): VerifyView {
             el('button', { type: 'button', class: 'button small', onclick: () => ((prefill = null), resetVerification(), renderInputs(), renderActions()) }, t('common.remove')),
           )
         : null,
-      dropZone({ id: 'verify-file', label: t('verify.dropFile'), hint: t('verify.dropFileHint'), help: t('help.verifyFile'), onFiles: (f) => ((file = f[0] ?? null), (prefill = file ? null : prefill), resetVerification(), renderInputs(), renderActions()) }),
+      badLink ? el('p', { class: 'notice warn' }, t('verify.badLink')) : null,
+      dropZone({ id: 'verify-file', label: t('verify.dropFile'), hint: t('verify.dropFileHint'), help: t('help.verifyFile'), onFiles: (f) => ((file = f[0] ?? null), (prefill = file ? null : prefill), (badLink = badLink && !file), resetVerification(), renderInputs(), renderActions()) }),
       file ? el('p', { class: 'picked' }, `${file.name} · ${formatBytes(file.size)}`) : null,
       el('h3', {}, t('verify.step2')),
       dropZone({ id: 'verify-receipt', label: t('verify.dropReceipt'), hint: t('verify.dropReceiptHint'), help: t('help.verifyReceipt'), accept: '.ots', onFiles: (f) => ((receipt = f[0] ?? null), resetVerification(), renderInputs(), renderActions()) }),
@@ -99,9 +128,9 @@ export function mountVerify(root: HTMLElement): VerifyView {
   function renderActions(): void {
     setChildren(
       actions,
-      el('button', { type: 'button', class: 'button primary big', disabled: busy || exporting || !receipt || (!file && !prefill), onclick: () => void run() }, busy ? t('verify.checking') : t('verify.check')),
-      busy || exporting ? el('button', { type: 'button', class: 'button', onclick: () => { resetVerification(); renderActions(); } }, t('common.cancel')) : null,
-      file && receipt && !busy ? el('button', { type: 'button', class: 'button', disabled: exporting, onclick: () => void downloadEvidenceBundle() }, exporting ? t('evidence.preparing') : t('evidence.downloadZip')) : null,
+      el('button', { id: 'verify-run', type: 'button', class: 'button primary big', disabled: busy || exporting || !receipt || (!file && !prefill), onclick: () => void run(), onkeydown: ignoreRepeat }, busy ? t('verify.checking') : t('verify.check')),
+      busy || exporting ? el('button', { id: 'verify-cancel', type: 'button', class: 'button', onclick: cancel }, t('common.cancel')) : null,
+      file && receipt && !busy ? el('button', { id: 'verify-zip', type: 'button', class: 'button', disabled: exporting, onclick: () => void downloadEvidenceBundle(), onkeydown: ignoreRepeat }, exporting ? t('evidence.preparing') : t('evidence.downloadZip')) : null,
     );
   }
 
@@ -114,10 +143,13 @@ export function mountVerify(root: HTMLElement): VerifyView {
     const current = (): boolean => operation === generation && !controller.signal.aborted && out.isConnected;
     exporting = true;
     abort = controller;
+    const held = focusOn(actions);
+    showExport(null);
+    if (held) waitAt(exportOut, held);
     renderActions();
     try {
       if (selectedFile.size + selectedReceipt.size > 16 * 1024 * 1024) {
-        show({ kind: 'evidence-limit' });
+        showExport('limit');
         return;
       }
       const [original, proof] = await awaitAbortable(Promise.all([selectedFile.arrayBuffer(), selectedReceipt.arrayBuffer()]), controller.signal);
@@ -132,12 +164,14 @@ export function mountVerify(root: HTMLElement): VerifyView {
         window.setTimeout(() => URL.revokeObjectURL(url), 60_000);
       }
     } catch (error) {
-      if (current()) show(isAbort(error) ? null : { kind: 'error', message: safeMessage(error) });
+      if (current() && !isAbort(error)) showExport({ error: safeMessage(error) });
     } finally {
       if (current()) {
         exporting = false;
         abort = null;
+        const waiting = focusOn(actions) ?? held;
         renderActions();
+        settleFocus(actions.querySelector('#verify-zip'), waiting, exportOut);
       }
     }
   }
@@ -152,13 +186,13 @@ export function mountVerify(root: HTMLElement): VerifyView {
     const current = (): boolean => operation === generation && !controller.signal.aborted && out.isConnected;
     busy = true;
     abort = controller;
-    renderActions();
-    // The retry button is about to go; hold keyboard users at the result area until there is an answer.
-    if (retry) {
-      out.setAttribute('tabindex', '-1');
-      out.focus();
-    }
+    // The retry or Check button is about to go or be disabled; hold keyboard users at the result area. The retry button
+    // goes for good, so its user is held even where a click does not focus it.
+    const held = focusOn(actions, out) ?? (retry ? { preventScroll: true } : null);
+    showExport(null);
     show(selectedFile ? { kind: 'hashing', progress: 0 } : { kind: 'sources' });
+    if (held) waitAt(out, held);
+    renderActions();
     try {
       checkReceiptSize(selectedReceipt);
       let digest: Uint8Array;
@@ -200,31 +234,22 @@ export function mountVerify(root: HTMLElement): VerifyView {
       } : undefined);
       show({ kind: 'report', report, hex, fromLink: selectedFile === null, certificate });
       announce(t(reportTitleKey(report.state, selectedFile === null)), root);
-      if (retry) focusAnswer('h3');
     } catch (e) {
       if (current()) show(isAbort(e) ? null : { kind: 'error', message: safeMessage(e) });
-      if (current() && retry) focusAnswer('.error');
     } finally {
       if (current()) {
         busy = false;
         abort = null;
+        const waiting = focusOn(actions) ?? held;
         renderActions();
+        // The answer; after an error the Check button, or the message itself where Try again was pressed.
+        settleFocus(out.querySelector('h3') ?? (retry ? out.querySelector('.error') : null) ?? actions.querySelector('#verify-run'), waiting, out);
       }
     }
   }
 
-  /** After a retry: focus the answer, unless the user has moved elsewhere in the meantime. */
-  function focusAnswer(selector: string): void {
-    const active = document.activeElement;
-    if (active && active.isConnected && active !== document.body && !out.contains(active)) return;
-    const answer = out.querySelector<HTMLElement>(selector);
-    answer?.setAttribute('tabindex', '-1');
-    answer?.focus();
-  }
-
   function render(next: Shown): Node | null {
     if (!next) return null;
-    if (next.kind === 'evidence-limit') return el('p', { class: 'error', role: 'alert' }, t('evidence.limit'));
     if (next.kind === 'hashing') return el('label', { class: 'progress-label' }, t('verify.hashing'), el('progress', { max: 1, value: next.progress }));
     if (next.kind === 'sources') return el('p', { role: 'status' }, t('verify.sources'));
     if (next.kind === 'error') return el('p', { class: 'error', role: 'alert' }, coreText(next.message));
@@ -246,6 +271,7 @@ export function mountVerify(root: HTMLElement): VerifyView {
       el('p', { class: 'lead' }, t('copy.stays')),
       inputs,
       actions,
+      exportOut,
       out,
       offlinePanel.root,
       el('hr'),
@@ -260,10 +286,11 @@ export function mountVerify(root: HTMLElement): VerifyView {
   renderActions();
 
   return {
-    setPrefill(hex) {
+    setPrefill(hex, bad = false) {
       const next = hex && HEX64.test(hex) ? hex : null;
       if (next !== prefill) resetVerification();
       prefill = next;
+      badLink = bad;
       // A link and a chosen file are alternatives: Check uses the file when there is one, so showing both would mislead.
       if (next) file = null;
       renderInputs();
@@ -277,6 +304,7 @@ export function mountVerify(root: HTMLElement): VerifyView {
       batch.relabel();
       upgradePanel.relabel();
       if (shown?.kind === 'report') shown.certificate.relabel();
+      renderExport();
       setChildren(out, render(shown));
     },
   };
