@@ -8,7 +8,7 @@ import { LIMITS } from '../../core/ots/types';
 import { parseSavedHeaderEvidence } from '../../core/reports/verification';
 import { coreText } from '../core-text';
 import { announce, dropZone, el, formatBytes, setChildren, type Child } from '../dom';
-import { ignoreRepeat, settleFocus, waitAt } from '../run-focus';
+import { focusOn, ignoreRepeat, settleFocus, waitAt } from '../run-focus';
 import { t, type StringKey } from '../strings';
 
 // Deliberately none of these is the online check mark.
@@ -101,7 +101,7 @@ export function createOfflinePanel(owner: HTMLElement): OfflinePanel {
 
   function cancel(): void {
     reset();
-    settleFocus(actions.querySelector('#offline-run'), out, actions);
+    settleFocus(actions.querySelector('#offline-run'), {}, out);
   }
 
   function renderActions(): void {
@@ -121,9 +121,9 @@ export function createOfflinePanel(owner: HTMLElement): OfflinePanel {
     abort = controller;
     const operation = ++generation;
     const current = (): boolean => operation === generation && !controller.signal.aborted && out.isConnected;
-    const held = actions.contains(document.activeElement);
+    const held = focusOn(actions);
     show({ kind: 'working' });
-    if (held) waitAt(out);
+    if (held) waitAt(out, held);
     renderActions();
     try {
       let evidence: TrustedHeaderEvidence;
@@ -150,8 +150,9 @@ export function createOfflinePanel(owner: HTMLElement): OfflinePanel {
     } finally {
       if (current()) {
         abort = null;
+        const waiting = focusOn(actions) ?? held;
         renderActions();
-        if (held) settleFocus(out.querySelector('h3') ?? actions.querySelector('#offline-run'), out, actions);
+        settleFocus(out.querySelector('h3') ?? actions.querySelector('#offline-run'), waiting, out);
       }
     }
   }

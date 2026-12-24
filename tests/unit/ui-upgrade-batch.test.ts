@@ -336,4 +336,15 @@ describe('a calendar that was not asked', () => {
     expect(text).toContain(t('upgrade.stillPending'));
     expect(text).toContain(t('upgrade.switchedOff', { hosts: BOB }));
   });
+
+  it.each([['switched off', BOB], ['unknown', 'https://calendar.example.org']])('gives a row the answer of the calendar that was asked, not the %s one', async (_kind, skipped) => {
+    answer = async () => pendingReply();
+    settings.calendars.delete(BOB);
+    const digest = sha256(Uint8Array.of(9));
+    const both = serializeProof({ digest, root: { msg: digest, children: [], attestations: [ALICE, skipped].map((uri) => ({ kind: 'pending' as const, uri })) } });
+    choose(fileOf('a.ots', both), fileOf('b.ots', both));
+    await run();
+    expect(statuses()).toEqual(['pending', 'pending']);
+    expect(items()[0]!.textContent).toContain(skipped);
+  });
 });

@@ -8,7 +8,7 @@ import { createStoredZip, uniqueNames } from '../../core/reports/stored-zip';
 import { coreText } from '../core-text';
 import { dropZone, el, formatBytes, setChildren, type Child } from '../dom';
 import { downloadLink, revokeOwner, upgradedName } from '../download';
-import { ignoreRepeat, settleFocus, waitAt } from '../run-focus';
+import { focusOn, ignoreRepeat, settleFocus, waitAt } from '../run-focus';
 import { stampConfigFromSettings } from '../state';
 import { t } from '../strings';
 import { referenceUpgradeInstructions } from './about';
@@ -58,6 +58,8 @@ function statusOf(r: UpgradeResult): ItemStatus {
   if (r.status === 'bitcoin-confirmed') return r.bitcoinAdded ? 'added' : 'present';
   if (r.calendars.some((c) => c.unreadable)) return 'unanswered';
   if (r.calendars.some((c) => !c.ok)) return 'failed';
+  // An asked calendar gives the answer; the notes on the row name any that were skipped.
+  if (r.calendars.length > 0) return 'pending';
   // Skipped calendars are either built in and switched off in Settings, or ones this app never contacts.
   if (r.unknownCalendars.some(isBuiltInCalendar)) return 'off';
   return r.unknownCalendars.length > 0 ? 'unknown' : 'pending';
@@ -141,7 +143,7 @@ export function createUpgradePanel(): UpgradePanel {
       finish(running);
     }
     renderControls();
-    settleFocus(actions.querySelector('#upgrade-run'), out, actions);
+    settleFocus(actions.querySelector('#upgrade-run'), {}, out);
   }
 
   async function run(): Promise<void> {
@@ -154,9 +156,9 @@ export function createUpgradePanel(): UpgradePanel {
     // One session per run: receipts stamped together share a Merkle tip, so equal lookups are sent once.
     const session = createUpgradeSession();
     const batch: BatchRun | null = selected.length > 1 ? { kind: 'batch', total: selected.length, items: [], state: 'running', zip: null } : null;
-    const held = actions.contains(document.activeElement);
+    const held = focusOn(actions);
     show(batch ?? { kind: 'working' });
-    if (held) waitAt(out);
+    if (held) waitAt(out, held);
     renderControls();
     try {
       if (!batch) {
@@ -189,9 +191,10 @@ export function createUpgradePanel(): UpgradePanel {
     } finally {
       if (current()) {
         abort = null;
+        const waiting = focusOn(actions) ?? held;
         renderControls();
         // A batch answers in its progress line, one receipt in its notice; an error leaves neither.
-        if (held) settleFocus(out.querySelector('.upgrade-progress') ?? out.querySelector('.notice') ?? actions.querySelector('#upgrade-run'), out, actions);
+        settleFocus(out.querySelector('.upgrade-progress') ?? out.querySelector('.notice') ?? actions.querySelector('#upgrade-run'), waiting, out);
       }
     }
   }

@@ -10,7 +10,7 @@ import { verifyBatch, type BatchResult } from '../../core/reports/batch-verify';
 import { coreText } from '../core-text';
 import { announce, dropZone, el, setChildren } from '../dom';
 import { downloadLink, receiptName, revokeOwner, upgradedName } from '../download';
-import { ignoreRepeat, settleFocus, waitAt } from '../run-focus';
+import { focusOn, ignoreRepeat, settleFocus, waitAt } from '../run-focus';
 import { verifyConfigFromSettings } from '../state';
 import { t } from '../strings';
 import { localNodeInstructions } from './about';
@@ -222,12 +222,13 @@ export function mountBatch(owner: HTMLElement): BatchView {
     cancel = () => {
       stop(previous ?? (run.results.length > 0 ? finish(run, 'cancelled') : { kind: 'cancelled' }));
       renderActions();
-      settleFocus(actions.querySelector('#batch-run'), output, actions);
+      settleFocus(actions.querySelector('#batch-run'), {}, output);
     };
-    // The retry or run button is about to go or be disabled; hold keyboard users at the results.
-    const held = previous !== undefined || actions.contains(document.activeElement);
+    // The retry or run button is about to go or be disabled; hold keyboard users at the results. The retry button goes
+    // for good, so its user is held even where a click does not focus it.
+    const held = focusOn(actions, output) ?? (previous ? { preventScroll: true } : null);
     show(run);
-    if (held) waitAt(output);
+    if (held) waitAt(output, held);
     renderActions();
     // One set of explorer sources per run: receipts that share a block ask each explorer for it once.
     const cfg = verifyConfigFromSettings(abort.signal);
@@ -283,8 +284,9 @@ export function mountBatch(owner: HTMLElement): BatchView {
     } finally {
       if (operation === generation) {
         controller = null;
+        const waiting = focusOn(actions) ?? held;
         renderActions();
-        if (held) settleFocus(output.querySelector('.batch-summary') ?? actions.querySelector('#batch-run'), output, actions);
+        settleFocus(output.querySelector('.batch-summary') ?? actions.querySelector('#batch-run'), waiting, output);
       }
     }
   }

@@ -43,6 +43,8 @@ export class FElement extends FNode {
   dispatch(t: string): void { for (const l of this.listeners.get(t) ?? []) l({ target: this, preventDefault() {} }); }
   contains(n: FNode | null): boolean { for (let x = n; x; x = x.parentNode) if (x === this) return true; return false; }
   focus(): void { if (!this.disabled && this.isConnected) doc.activeElement = this; }
+  /** Without a pointer, all focus is keyboard focus. */
+  matches(sel: string): boolean { return sel === ':focus-visible' ? doc.activeElement === this : matches(this, sel); }
   get classList(): { contains(c: string): boolean; add(c: string): void; remove(c: string): void } {
     return {
       contains: (c) => this.className.split(/\s+/).includes(c),

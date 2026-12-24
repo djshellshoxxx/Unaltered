@@ -9,7 +9,7 @@ import { awaitAbortable } from '../../core/hash/stream';
 import { verify, type VerifyReport } from '../../core/ots/verify';
 import { announce, dropZone, el, formatBytes, setChildren } from '../dom';
 import { revokeAll, revokeOwner } from '../download';
-import { ignoreRepeat, settleFocus, waitAt } from '../run-focus';
+import { focusOn, ignoreRepeat, settleFocus, waitAt } from '../run-focus';
 import { verifyConfigFromSettings } from '../state';
 import { coreText } from '../core-text';
 import { t } from '../strings';
@@ -100,7 +100,7 @@ export function mountVerify(root: HTMLElement): VerifyView {
     if (exporting) stopWork();
     else resetVerification();
     renderActions();
-    settleFocus(actions.querySelector(start), out, exportOut, actions);
+    settleFocus(actions.querySelector(start), {}, out, exportOut);
   }
 
   function renderInputs(): void {
@@ -143,9 +143,9 @@ export function mountVerify(root: HTMLElement): VerifyView {
     const current = (): boolean => operation === generation && !controller.signal.aborted && out.isConnected;
     exporting = true;
     abort = controller;
-    const held = actions.contains(document.activeElement);
+    const held = focusOn(actions);
     showExport(null);
-    if (held) waitAt(exportOut);
+    if (held) waitAt(exportOut, held);
     renderActions();
     try {
       if (selectedFile.size + selectedReceipt.size > 16 * 1024 * 1024) {
@@ -169,8 +169,9 @@ export function mountVerify(root: HTMLElement): VerifyView {
       if (current()) {
         exporting = false;
         abort = null;
+        const waiting = focusOn(actions) ?? held;
         renderActions();
-        if (held) settleFocus(actions.querySelector('#verify-zip'), exportOut, actions);
+        settleFocus(actions.querySelector('#verify-zip'), waiting, exportOut);
       }
     }
   }
@@ -185,11 +186,12 @@ export function mountVerify(root: HTMLElement): VerifyView {
     const current = (): boolean => operation === generation && !controller.signal.aborted && out.isConnected;
     busy = true;
     abort = controller;
-    // The retry or Check button is about to go or be disabled; hold keyboard users at the result area.
-    const held = retry || actions.contains(document.activeElement);
+    // The retry or Check button is about to go or be disabled; hold keyboard users at the result area. The retry button
+    // goes for good, so its user is held even where a click does not focus it.
+    const held = focusOn(actions, out) ?? (retry ? { preventScroll: true } : null);
     showExport(null);
     show(selectedFile ? { kind: 'hashing', progress: 0 } : { kind: 'sources' });
-    if (held) waitAt(out);
+    if (held) waitAt(out, held);
     renderActions();
     try {
       checkReceiptSize(selectedReceipt);
@@ -238,9 +240,10 @@ export function mountVerify(root: HTMLElement): VerifyView {
       if (current()) {
         busy = false;
         abort = null;
+        const waiting = focusOn(actions) ?? held;
         renderActions();
         // The answer; after an error the Check button, or the message itself where Try again was pressed.
-        if (held) settleFocus(out.querySelector('h3') ?? (retry ? out.querySelector('.error') : null) ?? actions.querySelector('#verify-run'), out, actions);
+        settleFocus(out.querySelector('h3') ?? (retry ? out.querySelector('.error') : null) ?? actions.querySelector('#verify-run'), waiting, out);
       }
     }
   }

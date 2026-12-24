@@ -138,9 +138,10 @@ async function holdReads(page: Page): Promise<void> {
 const runs = (page: Page): Promise<number> => page.evaluate(() => (window as unknown as Reads).__reads.length);
 const release = (page: Page): Promise<void> => page.evaluate(() => (window as unknown as Reads).__reads.forEach((go) => go()));
 /** keyboard.down on a key that is already down repeats it, as a held key does. */
-async function holdEnter(page: Page, times = 4): Promise<void> {
-  for (let i = 0; i < times; i++) await page.keyboard.down('Enter');
+async function hold(page: Page, key: string, times = 4): Promise<void> {
+  for (let i = 0; i < times; i++) await page.keyboard.down(key);
 }
+const holdEnter = (page: Page, times?: number): Promise<void> => hold(page, 'Enter', times);
 
 interface Panel {
   name: string;
@@ -197,9 +198,53 @@ for (const panel of PANELS) {
     // A batch reads one receipt at a time.
     if (panel.name === 'batch upgrade') { await expect.poll(() => runs(page)).toBe(2); await release(page); }
     await expect(page.locator(panel.answer).first()).toBeFocused();
+    await expect(page.locator(panel.answer).first()).toBeInViewport();
     await holdEnter(page);
     await page.keyboard.up('Enter');
     expect(await runs(page)).toBe(panel.name === 'batch upgrade' ? 2 : 1);
+  });
+
+  test(`${panel.name}: a held Tab moves past the start button`, async ({ page }) => {
+    await page.goto('/index.html#verify');
+    await panel.select(page);
+    await page.locator(panel.start).focus();
+    await page.keyboard.press('Shift+Tab');
+    await expect(page.locator(panel.start)).not.toBeFocused();
+    // The first Tab reaches the start button; the repeats have to leave it.
+    await hold(page, 'Tab', 2);
+    await page.keyboard.up('Tab');
+    await expect(page.locator(panel.start)).not.toBeFocused();
+  });
+
+  test(`${panel.name}: a run started without focus still catches a user whose Cancel goes away`, async ({ page, context }) => {
+    await installNetwork(context, { pendingCors: true });
+    await page.goto('/index.html#verify');
+    await holdReads(page);
+    await panel.select(page);
+    // As assistive technology does, and Safari for a mouse click.
+    await page.locator(panel.start).evaluate((button: HTMLElement) => button.click());
+    await expect.poll(() => runs(page)).toBe(1);
+    await page.locator(panel.cancel).focus();
+    await release(page);
+    if (panel.name === 'batch upgrade') { await expect.poll(() => runs(page)).toBe(2); await release(page); }
+    await expect(page.locator(panel.answer).first()).toBeFocused();
+  });
+
+  test(`${panel.name}: a mouse user who scrolled away is not pulled back`, async ({ page, context }) => {
+    await page.setViewportSize({ width: 800, height: 300 });
+    await installNetwork(context, { pendingCors: true });
+    await page.goto('/index.html#verify');
+    await holdReads(page);
+    await panel.select(page);
+    await page.locator(panel.start).click();
+    await expect.poll(() => runs(page)).toBe(1);
+    await page.mouse.wheel(0, -20_000);
+    await expect.poll(() => page.evaluate(() => window.scrollY)).toBe(0);
+    await release(page);
+    if (panel.name === 'batch upgrade') { await expect.poll(() => runs(page)).toBe(2); await release(page); }
+    await expect(page.locator(panel.answer).first()).toBeFocused();
+    await expect(page.locator(panel.answer).first()).not.toBeInViewport();
+    expect(await page.evaluate(() => window.scrollY)).toBe(0);
   });
 
   test(`${panel.name}: a held Enter on Cancel cancels once and returns to the start button`, async ({ page, context }) => {
@@ -233,6 +278,48 @@ for (const panel of PANELS) {
     await expect(page.locator('#nav-verify')).toBeFocused();
   });
 }
+
+test('batch upgrade: a user on the download of a finished receipt stays there when the run ends', async ({ page, context }) => {
+  await installNetwork(context, { confirm: true });
+  await page.goto('/index.html#verify');
+  await holdReads(page);
+  await page.setInputFiles('#upgrade-receipt', [upload('a.txt.ots', PENDING), upload('b.txt.ots', PENDING)]);
+  await page.locator('#upgrade-run').focus();
+  await page.keyboard.press('Enter');
+  await expect.poll(() => runs(page)).toBe(1);
+  await release(page);
+  await expect.poll(() => runs(page)).toBe(2);
+  const link = page.locator('.upgrade-items a[download]').first();
+  await link.focus();
+  await release(page);
+  await expect(page.locator('.upgrade-progress')).toHaveText('Finished: 2 of 2 receipts checked.');
+  await expect(page.locator('#upgrade-cancel')).toHaveCount(0);
+  await expect(link).toBeFocused();
+  const download = page.waitForEvent('download');
+  await page.keyboard.press('Enter');
+  expect((await download).suggestedFilename()).toBe('a.txt.upgraded.ots');
+});
+
+test('batch: a user reading the trust notice stays there when the run ends', async ({ page, context }) => {
+  const chain = await installNetwork(context);
+  chain.roots.set(840_000, sha256(CONTENT));
+  const confirmed = serializeProof({ digest: sha256(CONTENT), root: { msg: sha256(CONTENT), children: [], attestations: [{ kind: 'bitcoin', height: 840_000 }] } });
+  await page.goto('/index.html#verify');
+  await holdReads(page);
+  await page.setInputFiles('#batch-files', [upload('a.txt'), upload('b.txt')]);
+  await page.setInputFiles('#batch-receipts', [upload('a.txt.ots', confirmed), upload('b.txt.ots', confirmed)]);
+  await page.locator('#batch-run').focus();
+  await page.keyboard.press('Enter');
+  await expect.poll(() => runs(page)).toBe(1);
+  await release(page);
+  await expect.poll(() => runs(page)).toBe(2);
+  const node = page.locator('.batch-results details.l2 summary');
+  await node.focus();
+  await release(page);
+  await expect(page.locator('.batch-summary')).toBeVisible();
+  await expect(page.locator('#batch-cancel')).toHaveCount(0);
+  await expect(node).toBeFocused();
+});
 
 test('verify: after an error, focus returns to Check', async ({ page }) => {
   await page.goto('/index.html#verify');
@@ -306,6 +393,20 @@ test('QR recovery: after a cancel or a failure, focus returns to Recover', async
 
   await page.keyboard.press('Enter');
   await expect.poll(() => runs(page)).toBe(2);
+  await release(page);
+  await expect(panel.locator('li')).toContainText('could not be read');
+  await expect(start).toBeFocused();
+});
+
+test('QR recovery: a run started without focus still catches a user whose Cancel is disabled', async ({ page }) => {
+  await page.goto('/index.html#verify');
+  await holdReads(page);
+  await page.getByLabel('Choose QR images or binary frame files').setInputFiles([upload('noise.bin', Buffer.alloc(100))]);
+  const panel = page.locator('.archival-recovery');
+  const start = panel.getByRole('button', { name: 'Recover receipt from QR images', exact: true });
+  await start.evaluate((button: HTMLElement) => button.click());
+  await expect.poll(() => runs(page)).toBe(1);
+  await panel.getByRole('button', { name: 'Cancel QR scan', exact: true }).focus();
   await release(page);
   await expect(panel.locator('li')).toContainText('could not be read');
   await expect(start).toBeFocused();
