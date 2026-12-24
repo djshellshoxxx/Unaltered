@@ -190,6 +190,10 @@ export function cleanMp3(input: Uint8Array): AudioResult {
   // Padding of zero bytes sometimes follows a tag; skip it so the first frame is found.
   let p = start;
   if (removed.length > 0) while (p < end && input[p] === 0) p++;
+  // An ID3 tag also precedes FLAC, AAC (ADTS) and MPEG Layer I/II audio. Those are intact files of a type not cleaned here.
+  if ((input[p] === 0xff && (input[p + 1]! & 0xe0) === 0xe0 && (input[p + 1]! & 0x06) !== 0x02) || tag4(input, p) === 'fLaC') {
+    return { kind: 'unsupported', reason: 'This file type may contain hidden data we cannot remove.' };
+  }
   if (!isSync(input, p)) return rej('No MP3 audio was found where expected.');
   start = p;
   // Trailing tags never begin with a sync word, so a frame chain that already reaches `end` leaves no room for one.

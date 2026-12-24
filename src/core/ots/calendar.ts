@@ -84,6 +84,9 @@ export const MAX_STAMP_FILES = 50;
 
 const ACCEPT = { Accept: 'application/vnd.opentimestamps.v1' };
 
+/** False for a calendar that this app never contacts, whatever a receipt says (SPEC section 6). */
+export const isBuiltInCalendar = (uri: string): boolean => DEFAULT_CALENDARS.includes(normBase(uri));
+
 function normBase(u: string): string {
   try {
     // URL identity folds host/scheme case and the default HTTPS port, while retaining the selected path.

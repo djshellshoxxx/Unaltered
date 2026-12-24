@@ -1,6 +1,6 @@
 export * from './types';
 export { parseProof, serializeProof, parseTimestampBody, mergeTree, collectAttestations } from './codec';
-export { stamp, stampBatch, upgrade, createUpgradeSession, proofStatus, defaultStampConfig, calendarsOf } from './calendar';
+export { stamp, stampBatch, upgrade, createUpgradeSession, proofStatus, defaultStampConfig, calendarsOf, isBuiltInCalendar } from './calendar';
 export type { StampConfig, StampResult, BatchStampResult, CalendarResult, UpgradeResult, UpgradeSession } from './calendar';
 export { verify, verifyProof, defaultVerifyConfig } from './verify';
 export type { VerifyConfig, VerifyReport, VerifyState } from './verify';

@@ -3,7 +3,7 @@
 import { sha256 } from '@noble/hashes/sha2.js';
 import { equalBytes, fromHex, groupHex, toHex } from '../core/bytes';
 import { isAbort, UnalteredError } from '../core/errors';
-import { collectAttestations, defaultVerifyConfig, parseProof, verify, type DetachedProof, type VerifyConfig, type VerifyReport, type VerifyState } from '../core/ots';
+import { collectAttestations, defaultVerifyConfig, isBuiltInCalendar, parseProof, verify, type DetachedProof, type VerifyConfig, type VerifyReport, type VerifyState } from '../core/ots';
 import { checkTrustedHeader, verifyWithTrustedHeader, type TrustedHeaderEvidence, type TrustedHeaderState } from '../core/ots/trusted-header';
 import { pairEvidenceFiles } from '../core/reports/batch-pair';
 import { createBatchReportJson, summarizeBatch } from '../core/reports/batch-report';
@@ -96,6 +96,14 @@ function bitcoinLine(report: VerifyReport): string {
   return report.bitcoin ? `bitcoin block ${report.bitcoin.height}, ${report.bitcoin.blockTimeUtc} (no later than about this time)\nsources: ${report.bitcoin.sourcesAgreeing.join(', ')}\n` : '';
 }
 
+/** FR-8: a verified result says what it relies on. */
+const TRUST_LINE = 'trust level: L1, explorer check. It relies on these independent explorers not being wrong together. For important cases, verify with the reference client and your own Bitcoin node.\n';
+
+function pendingLine(calendars: readonly string[] | undefined): string {
+  if (!calendars?.length) return '';
+  return `pending at: ${calendars.map((c) => (isBuiltInCalendar(c) ? c : `${c} (unknown calendar, never contacted by this app)`)).join(', ')}\n`;
+}
+
 /** On stderr, so JSON output stays one document. */
 function newerNote(newer: string | undefined, io: CliIO): void {
   if (newer !== undefined) io.err(`note: ${lineSafe(newer) ? newer : 'an upgraded receipt'} also exists and was not checked; name it to check it\n`);
@@ -118,7 +126,8 @@ async function verifyCommand(args: readonly string[], io: CliIO, signal?: AbortS
   }
   io.out(`file sha-256: ${groupHex(hex)}\nresult: ${report.state}\n${report.detail}\n`);
   io.out(bitcoinLine(report));
-  if (report.pendingCalendars?.length) io.out(`pending at: ${report.pendingCalendars.join(', ')}\n`);
+  if (report.state === 'VERIFIED') io.out(TRUST_LINE);
+  io.out(pendingLine(report.pendingCalendars));
   return EXIT[report.state];
 }
 
@@ -135,7 +144,7 @@ async function batchCommand(args: readonly string[], io: CliIO, signal?: AbortSi
   }
   const pairs = await Promise.all(files.map(async (fileName) => {
     const { path, newer } = await defaultReceipt(fileName);
-    return { fileName, receiptName: path, newer };
+    return { fileName, receiptName: path, newer, unhelpful: undefined as string | undefined };
   }));
   const hexes = new Map<string, string>();
   // One set of explorer sources for the run: receipts that share a block ask each explorer for it once.
@@ -145,7 +154,16 @@ async function batchCommand(args: readonly string[], io: CliIO, signal?: AbortSi
       const ots = await readReceipt(pair.receiptName);
       const { hex, digest } = await hashFile(pair.fileName, signal);
       hexes.set(pair.fileName, hex);
-      return await verify(digest, ots, cfg);
+      const report = await verify(digest, ots, cfg);
+      if (report.state !== 'PENDING' || pair.newer === undefined) return report;
+      // `upgrade` leaves the pending receipt beside the upgraded one. A batch cannot name receipts, so it looks at both.
+      const upgraded = await readReceipt(pair.newer).then((bytes) => verify(digest, bytes, cfg), () => null);
+      if (upgraded === null || upgraded.state === 'PENDING' || upgraded.state === 'NO_MATCH_FILE') {
+        pair.unhelpful = pair.newer;
+        return report;
+      }
+      pair.receiptName = pair.newer;
+      return upgraded;
     } catch (e) {
       throw new Error(safeError(e), { cause: e });
     }
@@ -161,12 +179,17 @@ async function batchCommand(args: readonly string[], io: CliIO, signal?: AbortSi
         io.out(`${r.input.fileName}: ERROR (${r.error})\n`);
         continue;
       }
-      io.out(`${r.input.fileName}: ${r.status}\n  ${r.report.detail}\n`);
+      io.out(`${r.input.fileName}: ${r.status}\n`);
+      if (r.input.receiptName !== `${r.input.fileName}.ots`) io.out(`  receipt: ${r.input.receiptName}\n`);
+      io.out(`  ${r.report.detail}\n`);
       if (r.report.bitcoin) io.out(`  ${bitcoinLine(r.report).trimEnd().replace('\n', '\n  ')}\n`);
+      const waiting = pendingLine(r.report.pendingCalendars);
+      if (waiting) io.out(`  ${waiting}`);
     }
+    if (verified > 0) io.out(TRUST_LINE);
     io.out(`summary: ${verified} verified, ${pending} pending, ${notVerified} not verified\n`);
   }
-  for (const r of results) if (r.status === 'PENDING') newerNote(r.input.newer, io);
+  for (const r of results) if (r.input.unhelpful !== undefined) io.err(`note: ${r.input.unhelpful} also exists, but is unreadable, pending too or for another file\n`);
   return notVerified > 0 ? 8 : pending > 0 ? 2 : 0;
 }
 
@@ -204,7 +227,7 @@ async function inspectCommand(args: readonly string[], io: CliIO): Promise<numbe
   io.out(`receipt sha-256: ${groupHex(receiptSha256)}\nreceipt size: ${ots.length} bytes\n` +
     `file sha-256: ${groupHex(fileSha256)} (the file this receipt was made for)\nstatus: ${status}\n`);
   if (heights.length) io.out(`bitcoin attestation heights (claimed, not verified): ${heights.join(', ')}\n`);
-  if (pending.length) io.out(`pending at: ${pending.join(', ')}\n`);
+  io.out(pendingLine(pending));
   io.out('note: inspection reads the receipt only; the file and the Bitcoin blockchain are not verified. Use verify.\n');
   return 0;
 }

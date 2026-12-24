@@ -35,7 +35,7 @@ node dist/unaltered-cli-0.3.1.mjs verify-offline "example.pdf" "example.pdf.ots"
 - **clean:** write a copy of a JPEG, PNG, WAV or MP3 without hidden metadata (256 MiB limit) and print its SHA-256. It removes metadata only, not anything visible or audible in the content; camera sensor patterns, audio watermarks and encoder details inside the audio data remain. Stamp the cleaned copy if that is what you will share.
 - **verify:** check file/receipt binding and available Bitcoin evidence. If the receipt is omitted, `<file>.ots` is used, or `<file>.upgraded.ots` when only that exists. With both, a pending result is followed by a note on stderr naming the upgraded one. `--json` provides machine-readable results.
 - **inspect:** parse and summarize receipt data offline. A successful inspection is **not** verification.
-- **batch:** verify 1–50 files independently; each needs a receipt named as for `verify`. JSON is available.
+- **batch:** verify 1–50 files independently; each needs a receipt named as for `verify`. If `<file>.ots` is pending and `<file>.upgraded.ots` exists, that one is checked too and named in the result. JSON is available.
 - **evidence:** create a ZIP containing the selected evidence and manifest, subject to the combined 16 MiB limit. Never overwrites an existing output. Exporting does not prove validity.
 - **verify-offline:** compare the file and receipt with caller-supplied trusted block-header evidence; does not establish Bitcoin chain consensus. Replace `BLOCK_HASH` and `header.hex` with actual independently trusted evidence, or give a verification report you saved from a `VERIFIED` result.
 

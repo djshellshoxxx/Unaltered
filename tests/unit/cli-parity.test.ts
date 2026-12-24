@@ -168,6 +168,39 @@ describe('cli verify --json', () => {
 });
 
 describe('cli default receipt', () => {
+  it('batch also checks the upgraded receipt beside a pending one, and says which receipt it used', async () => {
+    const d = tmp();
+    const file = join(d, 'a.txt');
+    writeFileSync(file, 'abc');
+    writeFileSync(`${file}.ots`, pendingProof('abc'));
+    writeFileSync(`${file}.upgraded.ots`, bitcoinProof('abc'));
+    stubExplorers(sha('abc'));
+    const text = capture();
+    expect(await run(['batch', file], text.io)).toBe(0);
+    expect(text.o.err).toBe('');
+    expect(text.o.out).toContain(`${file}: VERIFIED\n  receipt: ${file}.upgraded.ots\n`);
+    const json = capture();
+    expect(await run(['batch', '--json', file], json.io)).toBe(0);
+    expect((JSON.parse(json.o.out) as { items: unknown[] }).items[0]).toMatchObject({ receipt: `${file}.upgraded.ots`, status: 'VERIFIED' });
+
+    // An unrelated or still pending one changes nothing, but is not passed over in silence.
+    for (const other of [bitcoinProof('other'), pendingProof('abc')]) {
+      writeFileSync(`${file}.upgraded.ots`, other);
+      const { o, io } = capture();
+      expect(await run(['batch', '--json', file], io)).toBe(2);
+      expect((JSON.parse(o.out) as { items: unknown[] }).items[0]).toMatchObject({ receipt: `${file}.ots`, status: 'PENDING' });
+      expect(o.err).toBe(`note: ${file}.upgraded.ots also exists, but is unreadable, pending too or for another file\n`);
+    }
+    // A damaged one, or a claim the explorers contradict, is never hidden behind "pending".
+    stubExplorers(sha('something else'));
+    for (const bad of [Uint8Array.of(1, 2, 3), bitcoinProof('abc')]) {
+      writeFileSync(`${file}.upgraded.ots`, bad);
+      const { o, io } = capture();
+      expect(await run(['batch', '--json', file], io)).toBe(8);
+      expect((JSON.parse(o.out) as { items: unknown[] }).items[0]).toMatchObject({ receipt: `${file}.upgraded.ots`, status: 'INVALID_PROOF' });
+    }
+  });
+
   it('uses the upgraded receipt when it is the only one, and only mentions it beside a plain one', async () => {
     const d = tmp();
     const file = join(d, 'a.txt');
@@ -180,12 +213,10 @@ describe('cli default receipt', () => {
       expect(o.err).toBe('');
     }
     writeFileSync(`${file}.ots`, pendingProof('abc'));
-    for (const command of ['verify', 'batch']) {
-      const { o, io } = capture();
-      expect(await run([command, '--json', file], io), command).toBe(2);
-      expect(() => JSON.parse(o.out) as unknown).not.toThrow();
-      expect(o.err).toBe(`note: ${file}.upgraded.ots also exists and was not checked; name it to check it\n`);
-    }
+    const { o, io } = capture();
+    expect(await run(['verify', '--json', file], io)).toBe(2);
+    expect(() => JSON.parse(o.out) as unknown).not.toThrow();
+    expect(o.err).toBe(`note: ${file}.upgraded.ots also exists and was not checked; name it to check it\n`);
   });
 });
 
@@ -206,6 +237,27 @@ describe('cli batch', () => {
     expect(o.out).toContain('bitcoin block 42');
     expect(o.out).toContain(`${pending}: PENDING`);
     expect(o.out).toContain('summary: 1 verified, 1 pending, 0 not verified');
+  });
+
+  it('states the trust level of a verified result once, and marks a calendar it does not contact (FR-8, SPEC 6)', async () => {
+    const d = tmp();
+    const [a, b, c] = ['a', 'b', 'c'].map((n) => join(d, n)) as [string, string, string];
+    for (const f of [a, b, c]) writeFileSync(f, 'abc');
+    for (const f of [a, b]) writeFileSync(`${f}.ots`, bitcoinProof('abc'));
+    const digest = sha('abc');
+    writeFileSync(`${c}.ots`, serializeProof({ digest, root: { msg: digest, attestations: [{ kind: 'pending', uri: 'https://calendar.example.org' }], children: [] } }));
+    stubExplorers(digest);
+    for (const args of [['verify', a], ['batch', a, b, c]]) {
+      const { o, io } = capture();
+      await run(args, io);
+      expect(o.out.match(/trust level: L1, explorer check/g), args[0]).toHaveLength(1);
+    }
+    for (const args of [['verify', c], ['inspect', `${c}.ots`], ['batch', c]]) {
+      const { o, io } = capture();
+      await run(args, io);
+      expect(o.out, args[0]).toContain('https://calendar.example.org (unknown calendar, never contacted by this app)');
+      expect(o.out, args[0]).not.toContain('trust level');
+    }
   });
 
   it('exits 0 only when every item is verified', async () => {

@@ -135,7 +135,7 @@ export function createArchivalPrintSheet(symbols: readonly ArchivalQrSymbol[], r
     el('li', {}, text('print.digest')),
     el('li', {}, text('print.id')),
     el('li', {}, text('print.save'))));
-  appendix.appendChild(el('pre', { class: 'archival-spec' }, 'ots info receipt.ots\nots upgrade receipt.ots\nots verify --file ORIGINAL_FILE receipt.ots'));
+  appendix.appendChild(el('pre', { class: 'archival-spec' }, 'ots info receipt.ots\nots upgrade receipt.ots\nots verify -f ORIGINAL_FILE receipt.ots'));
   appendix.appendChild(el('p', {}, text('print.reference')));
   appendix.appendChild(el('p', {}, text('print.damage')));
   footer(appendix);

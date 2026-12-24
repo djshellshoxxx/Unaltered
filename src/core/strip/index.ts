@@ -29,7 +29,8 @@ export async function stripMetadata(blob: Blob, signal?: AbortSignal): Promise<S
   if (kind !== 'jpeg' && kind !== 'png' && kind !== 'wav' && kind !== 'mp3') {
     return { kind: 'unsupported', reason: 'This file type may contain hidden data we cannot remove.' };
   }
-  if (blob.size > MAX_STRIP_BYTES) return { kind: 'rejected', reason: 'This file is too large to clean safely in the browser.' };
+  // Not a sign of damage: the original can still be stamped once its hidden data is acknowledged.
+  if (blob.size > MAX_STRIP_BYTES) return { kind: 'unsupported', reason: 'This file is too large to clean safely in the browser.' };
   let result = await cleanInWorker(blob, kind, signal);
   if (!result) {
     // No worker, or one that could not read the file: the same decision on this thread (Node and the CLI always end here).

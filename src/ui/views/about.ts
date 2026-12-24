@@ -5,7 +5,7 @@ import { t } from '../strings';
 export function localNodeInstructions(): HTMLElement {
   const cmds = [
     'pip install opentimestamps-client',
-    'ots verify --file YOUR_FILE YOUR_FILE.ots',
+    'ots verify -f YOUR_FILE YOUR_FILE.ots', // The client has no long form of -f.
     'ots upgrade YOUR_FILE.ots',
   ].join('\n');
   return el(

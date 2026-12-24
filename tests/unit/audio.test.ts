@@ -2,7 +2,8 @@ import fc from 'fast-check';
 import { describe, expect, it } from 'vitest';
 import { cleanMp3, cleanWav, selfCheckAudio } from '../../src/core/strip/audio';
 import { detectKind } from '../../src/core/strip/detect';
-import { stripMetadata } from '../../src/core/strip';
+import { MAX_STRIP_BYTES, stripMetadata } from '../../src/core/strip';
+import { concat } from '../../src/core/bytes';
 import { contains } from '../helpers/images';
 import { FRAME, makeMp3, makeWav, PCM } from '../helpers/audio';
 
@@ -155,6 +156,23 @@ describe('MP3 stripping', () => {
     expect(selfCheckAudio('mp3', makeMp3().slice(0, -1))).not.toBeNull();
     expect(selfCheckAudio('mp3', makeMp3({ id3v1: true }))).not.toBeNull();
   });
+  it('calls tagged FLAC, AAC and MPEG Layer I/II audio unsupported, not damaged', () => {
+    const tagged = makeMp3({ id3v2: true });
+    const tag = tagged.subarray(0, tagged.findIndex((b, i) => b === FRAME[0] && tagged[i + 1] === FRAME[1]));
+    expect(cleanMp3(concat(tag, Uint8Array.from(FRAME))).kind).toBe('cleaned');
+    for (const [label, start] of [['FLAC', [0x66, 0x4c, 0x61, 0x43, 0, 0, 0, 34]], ['AAC (ADTS)', [0xff, 0xf1, 0x50, 0x80]], ['AAC, MPEG-2', [0xff, 0xf9, 0x50, 0x80]], ['Layer II', [0xff, 0xfd, 0x90, 0]]] as const) {
+      const input = concat(tag, Uint8Array.from([...start, ...new Array<number>(64).fill(1)]));
+      expect(cleanMp3(input), label).toEqual({ kind: 'unsupported', reason: 'This file type may contain hidden data we cannot remove.' });
+    }
+    expect(cleanMp3(concat(tag, Uint8Array.from([0xff, 0x01, 2, 3, 4, 5]))).kind).toBe('rejected');
+  });
+
+  it('does not call a file damaged because it is too large to clean', async () => {
+    const large = new Blob([makeWav() as BlobPart]);
+    Object.defineProperty(large, 'size', { value: MAX_STRIP_BYTES + 1 });
+    expect(await stripMetadata(large)).toEqual({ kind: 'unsupported', reason: 'This file is too large to clean safely in the browser.' });
+  });
+
   it('rejects a truncated tag, non-MP3 data, and an oversized APE length', () => {
     expect(cleanMp3(makeMp3({ id3v2: true }).slice(0, 12)).kind).toBe('rejected');
     expect(cleanMp3(Uint8Array.from([1, 2, 3, 4, 5])).kind).toBe('rejected');
