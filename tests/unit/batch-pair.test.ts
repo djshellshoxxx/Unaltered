@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { receiptName } from '../../src/ui/download';
-import { pairEvidenceFiles } from '../../src/core/reports/batch-pair';
+import { receiptName, upgradedName } from '../../src/ui/download';
+import { pairEvidenceFiles, planEvidencePairs } from '../../src/core/reports/batch-pair';
 
 describe('batch file/receipt pairing', () => {
   it('pairs exact original filenames with .ots receipts regardless of input order', () => {
@@ -51,5 +51,36 @@ describe('batch file/receipt pairing', () => {
     expect(result).toHaveLength(50);
     expect(result[0]).toEqual({ fileName: 'file-0.bin', receiptName: 'file-0.bin.ots' });
     expect(result[49]).toEqual({ fileName: 'file-49.bin', receiptName: 'file-49.bin.ots' });
+  });
+});
+
+describe('pairing with upgraded receipts and named problems', () => {
+  const plan = (files: string[], receipts: string[]): ReturnType<typeof planEvidencePairs> =>
+    planEvidencePairs(files, receipts, receiptName, upgradedName);
+
+  it('accepts the upgraded download name only when no plain receipt is present', () => {
+    expect(plan(['a.txt'], ['a.txt.upgraded.ots']).pairs).toEqual([{ fileName: 'a.txt', receiptName: 'a.txt.upgraded.ots' }]);
+    expect(plan(['.draft'], ['_draft.upgraded.ots']).pairs).toEqual([{ fileName: '.draft', receiptName: '_draft.upgraded.ots' }]);
+    const long = 'a'.repeat(205);
+    const saved = upgradedName(receiptName(long));
+    expect(plan([long], [saved]).pairs).toEqual([{ fileName: long, receiptName: saved }]);
+  });
+  it('refuses to choose between a plain and an upgraded receipt', () => {
+    const r = plan(['a.txt'], ['a.txt.upgraded.ots', 'a.txt.ots']);
+    expect(r.pairs).toEqual([]);
+    expect(r.problems).toEqual([{ kind: 'ambiguous', name: 'a.txt', receipts: ['a.txt.ots', 'a.txt.upgraded.ots'] }]);
+  });
+  it('gives an exact receipt to its own file before reading it as an upgraded name', () => {
+    expect(plan(['a', 'a.upgraded'], ['a.upgraded.ots', 'a.ots']).pairs).toEqual([
+      { fileName: 'a', receiptName: 'a.ots' }, { fileName: 'a.upgraded', receiptName: 'a.upgraded.ots' },
+    ]);
+    expect(plan(['a', 'a.upgraded'], ['a.upgraded.ots']).problems).toEqual([{ kind: 'missing', name: 'a' }]);
+  });
+  it('names every file without a receipt and every unused receipt, never pairing by order', () => {
+    expect(plan(['a.txt', 'b.txt'], ['c.txt.ots']).problems).toEqual([
+      { kind: 'missing', name: 'a.txt' }, { kind: 'missing', name: 'b.txt' }, { kind: 'unused', name: 'c.txt.ots' },
+    ]);
+    expect(plan(['a.txt', 'a.txt'], ['a.txt.ots']).problems).toEqual([{ kind: 'duplicate', name: 'a.txt' }]);
+    expect(plan([], []).problems).toEqual([{ kind: 'limit' }]);
   });
 });

@@ -50,4 +50,17 @@ describe('bounded batch verification', () => {
   it('rejects an empty batch', async () => {
     await expect(verifyBatch([], async () => ({ state: 'PENDING' as const, detail: '' }))).rejects.toThrow();
   });
+  it('streams each completed result and never the one interrupted by cancellation', async () => {
+    const controller = new AbortController();
+    const seen: [string, number][] = [];
+    const results = await verifyBatch(['first', 'second'], async item => {
+      if (item === 'second') {
+        controller.abort();
+        throw new DOMException('The operation was aborted', 'AbortError');
+      }
+      return { state: 'PENDING' as const, detail: '' };
+    }, controller.signal, (result, index) => seen.push([result.input, index]));
+    expect(seen).toEqual([['first', 0]]);
+    expect(results).toHaveLength(1);
+  });
 });
