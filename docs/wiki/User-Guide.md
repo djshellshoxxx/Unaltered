@@ -43,12 +43,12 @@ In **Verify**, choose the exact stamped file and its `.ots` receipt. Treat resul
 
 ## Other common workflows
 
-- **Batch Verify:** select up to **50** originals and their matching `ORIGINAL_FILENAME.ots` files; results are per item. A batch failure must not be interpreted as confirmation for other files.
+- **Batch Verify:** select up to **50** originals and their receipts. Receipts are matched by name: `ORIGINAL_FILENAME.ots`, or the name that Stamp or Upgrade saved. Results are per item. A batch failure must not be interpreted as confirmation for other files.
 - **Receipt overview:** an optional local Settings list stores limited fingerprints/metadata, **not** receipt files or verified Bitcoin state. Losing the digital receipt cannot be repaired from the list.
 - **Evidence ZIP:** the browser can export original/receipt bytes plus a manifest, with a **16 MiB combined limit**. Creating a bundle by itself is not verification.
 - **QR certificates:** experimental `UNALTERED-OTS-QR/1` framing can encode the original receipt in printed QR frames. Images are representations/transports of the receipt, **not** substitutes for keeping the exact original `.ots` file. The scanner can reconstruct a receipt when every required frame is readable; subsequently verify that receipt against the stamped file. See [QR protocol](https://github.com/djshellshoxxx/Unaltered/blob/main/docs/ARCHIVAL_QR_PROTOCOL.md).
 
-**CLI availability:** the source on `main` now includes the CLI extensions integrated through PR #79, including inspection, batch and evidence workflows. Check `node dist/unaltered-cli-0.3.1.mjs --help` against the exact build being used; source integration does not establish a signed production release.
+**Command line:** the CLI can `stamp`, `upgrade` and `clean` as well as hash, verify, batch-verify, inspect and export evidence. See [CLI](https://github.com/djshellshoxxx/Unaltered/blob/main/docs/CLI.md), or run `node dist/unaltered-cli-0.3.1.mjs --help`.
 
 ## Troubleshooting and FAQ
 

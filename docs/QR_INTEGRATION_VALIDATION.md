@@ -154,7 +154,8 @@ moiré, real perspective and lens distortion); aged or damaged paper. Firefox an
 measured locally. Hard limits observed synthetically: blur of 2 px or more at 150 DPI (about half a module) defeats
 both decoders, and a blot over 16 % (M) or 25 % (H) of one symbol is beyond its error correction for both decoders.
 
-How to run (opt-in; the CI qualification job skips these two specs because it does not install the test packages):
+How to run. The CI qualification job installs the test packages and requires the independent decoder, so
+`qr-independent` runs there. Only the robustness corpus (`qr-robustness.spec.ts`) is opt-in.
 
 ```sh
 python3 -m venv .venv-qr && .venv-qr/bin/pip install --require-hashes --no-deps -r tests/archival/requirements.txt
