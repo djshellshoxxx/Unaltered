@@ -47,6 +47,9 @@ test('a partial set is completed by adding files, without a foreign frame ever p
   await expect(page.locator('#verify .inputs .picked')).toContainText(download.suggestedFilename());
   await expect(page.locator('#verify-file')).toBeFocused();
   await expect(page.locator('.verify-result')).toBeEmpty();
+  // The panel status is itself live; repeating it in the global region would speak it twice.
+  await page.waitForTimeout(200);
+  await expect(page.locator('[aria-live], [role=status]').filter({ hasText: 'is now the receipt' })).toHaveCount(1);
 
   await panel.getByRole('button', { name: 'Clear all images', exact: true }).click();
   await expect(panel.locator('li')).toHaveCount(0);
@@ -86,4 +89,112 @@ test('cancelling keeps what was read, and the list stays usable in Spanish at 36
   await page.getByRole('button', { name: 'Recuperar recibo de imágenes QR', exact: true }).click();
   await expect(panel.locator('[role=status]')).toContainText(`Se recuperaron ${original.length} bytes`);
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(360);
+});
+
+test('a refused or already listed addition keeps the recovered receipt', async ({ page }) => {
+  const frames = await encodeReceiptFrames(archivalReceiptFixture(100), 180);
+  const chosen = frames.map((frame, i) => bin(`part-${i}.bin`, frame));
+  await page.goto('/index.html#verify');
+  const panel = page.locator('.archival-recovery');
+  const status = panel.locator('[role=status]');
+  const link = panel.locator('a[download]');
+  // Fixed modification times make the second selection a true duplicate of the first.
+  const addAgain = (): Promise<void> => panel.locator('#archive-more').evaluate((input: HTMLInputElement) => {
+    const transfer = new DataTransfer();
+    for (const file of (window as unknown as { kept: File[] }).kept) transfer.items.add(file);
+    input.files = transfer.files;
+    input.dispatchEvent(new Event('change'));
+  });
+  await page.getByLabel('Choose QR images or binary frame files').evaluate((input: HTMLInputElement, parts) => {
+    const files = parts.map(p => new File([new Uint8Array(p.bytes)], p.name, { lastModified: 1 }));
+    (window as unknown as { kept: File[] }).kept = files;
+    const transfer = new DataTransfer();
+    for (const file of files) transfer.items.add(file);
+    input.files = transfer.files;
+    input.dispatchEvent(new Event('change'));
+  }, chosen.map(c => ({ name: c.name, bytes: [...c.buffer] })));
+  await recover(page);
+  await expect(link).toHaveCount(1);
+
+  await addAgain();
+  await expect(status).toContainText('already in the list');
+  await expect(link).toHaveCount(1);
+
+  await page.getByLabel('Add more QR images or frame files')
+    .setInputFiles(Array.from({ length: 65 }, (_, i) => bin(`extra-${i}.bin`, frames[0]!)));
+  await expect(status).toContainText('Choose up to 64');
+  await expect(panel.locator('li')).toHaveCount(frames.length);
+  await expect(link).toHaveCount(1);
+});
+
+test('a refused addition does not cancel a running scan', async ({ page }) => {
+  const frames = await encodeReceiptFrames(archivalReceiptFixture(100), 180);
+  await page.goto('/index.html#verify');
+  await page.evaluate(() => {
+    const read = File.prototype.arrayBuffer;
+    File.prototype.arrayBuffer = function (): Promise<ArrayBuffer> {
+      if (!this.name.startsWith('part-1')) return read.call(this);
+      return new Promise<ArrayBuffer>(resolve => {
+        (window as unknown as { release: () => void }).release = () => { void read.call(this).then(resolve); };
+      });
+    };
+  });
+  const panel = page.locator('.archival-recovery');
+  await page.getByLabel('Choose QR images or binary frame files')
+    .setInputFiles(frames.map((frame, i) => bin(`part-${i}.bin`, frame)));
+  await recover(page);
+  await expect(panel.locator('progress')).toBeVisible();
+  await page.getByLabel('Add more QR images or frame files')
+    .setInputFiles(Array.from({ length: 65 }, (_, i) => bin(`extra-${i}.bin`, frames[0]!)));
+  await expect(panel.locator('[role=status]')).toContainText('Choose up to 64');
+  await expect(panel.locator('progress')).toBeVisible();
+  await page.evaluate(() => { (window as unknown as { release: () => void }).release(); });
+  await expect(panel.locator('a[download]')).toHaveCount(1);
+});
+
+test('two printings and conflicting copies are named, and yield no receipt', async ({ page }) => {
+  const receipt = archivalReceiptFixture(100);
+  const coarse = await encodeReceiptFrames(receipt, 180);
+  const fine = await encodeReceiptFrames(receipt, 140);
+  expect(fine.length).not.toBe(coarse.length);
+  await page.goto('/index.html#verify');
+  const panel = page.locator('.archival-recovery');
+  const status = panel.locator('[role=status]');
+  await page.getByLabel('Choose QR images or binary frame files')
+    .setInputFiles([...coarse.map((f, i) => bin(`coarse-${i}.bin`, f)), bin('fine-0.bin', fine[0]!)]);
+  await recover(page);
+  await expect(status).toContainText('two printings');
+  await expect(status).toContainText(`${coarse.length} QR: coarse-0.bin`);
+  await expect(status).toContainText(`${fine.length} QR: fine-0.bin`);
+  await expect(panel.locator('a[download]')).toHaveCount(0);
+
+  const damaged = coarse[1]!.slice(); damaged[90]! ^= 1;
+  await panel.getByRole('button', { name: 'Remove fine-0.bin', exact: true }).click();
+  await page.getByLabel('Add more QR images or frame files').setInputFiles([bin('damaged.bin', damaged)]);
+  await recover(page);
+  await expect(status).toContainText('two different contents');
+  await expect(status).toContainText('coarse-1.bin, damaged.bin');
+  await expect(status).not.toContainText('coarse-0.bin');
+  await expect(panel.locator('a[download]')).toHaveCount(0);
+});
+
+test('files dropped anywhere on the panel are added, not opened by the browser', async ({ page }) => {
+  const frames = await encodeReceiptFrames(archivalReceiptFixture(100), 180);
+  await page.goto('/index.html#verify');
+  const panel = page.locator('.archival-recovery');
+  await page.getByLabel('Choose QR images or binary frame files').setInputFiles([bin('part-0.bin', frames[0]!)]);
+  const drop = (selector: string, name: string, bytes: Uint8Array): Promise<boolean[]> =>
+    panel.locator(selector).first().evaluate((node, file) => {
+      const transfer = new DataTransfer();
+      transfer.items.add(new File([new Uint8Array(file.bytes)], file.name));
+      return ['dragover', 'drop'].map(type =>
+        !node.dispatchEvent(new DragEvent(type, { dataTransfer: transfer, bubbles: true, cancelable: true })));
+    }, { name, bytes: [...bytes] });
+  expect(await drop('[role=status]', 'onto-status.bin', frames[1]!)).toEqual([true, true]);
+  await expect(panel.locator('li')).toHaveCount(2);
+  expect(await drop('.archival-files', 'onto-list.bin', frames[2]!)).toEqual([true, true]);
+  await expect(panel.locator('li')).toHaveCount(3);
+  // The drop box handles its own drop; the panel must not add the same file twice.
+  await drop('.drop-wrap:not([hidden])', 'onto-box.bin', frames[0]!);
+  await expect(panel.locator('li')).toHaveCount(4);
 });

@@ -103,6 +103,27 @@ class CommandLineTests(unittest.TestCase):
             for result in (missing, again, absent, big, unwritable):
                 self.assertNotIn("Traceback", result.stderr)
 
+    def test_a_failed_write_leaves_no_partial_output(self):
+        try:
+            import resource
+        except ImportError:
+            self.skipTest("needs POSIX file size limits")
+        receipt = bytes(range(200))
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            paths = []
+            for index, frame in enumerate(make_frames(receipt)):
+                paths.append(root / f"frame-{index}.bin")
+                paths[-1].write_bytes(frame)
+            out = root / "out.ots"
+            limited = subprocess.run(
+                [sys.executable, "-B", str(ROOT / "scripts/recover-archival-qr.py"), *map(str, paths), "-o", str(out)],
+                capture_output=True, text=True,
+                preexec_fn=lambda: resource.setrlimit(resource.RLIMIT_FSIZE, (100, 100)))
+            self.assertEqual(limited.returncode, 3, limited.stderr)
+            self.assertFalse(out.exists())
+            self.assertNotIn("Traceback", limited.stderr)
+
 
 if __name__ == "__main__":
     unittest.main()
