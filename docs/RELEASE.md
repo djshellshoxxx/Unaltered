@@ -10,12 +10,12 @@ Current November 5 implementation, local qualification and remaining external ga
 | `dist/unaltered-<v>.zip` | **Windows package**: multi-file site (SRI), the single file, `Open-Unaltered.cmd`, `Verify-Checksums.ps1`. Stored, byte-reproducible. |
 | `dist/unaltered-<v>-linux.tar.gz` | **Linux package**: same site/single file, `open-unaltered.sh` (xdg-open), `verify-checksums.sh` (`sha256sum -c`). Fixed mtime/owner, gzip OS byte pinned. |
 | `dist/unaltered-<v>-macos.zip` | **macOS package**: same site/single file, `Open-Unaltered.command` (double-click), `verify-checksums.sh` (`shasum -a 256 -c`). Unix modes recorded in the zip. |
-| `dist/unaltered-cli-<v>.mjs` | **CLI verifier** (Node >= 22): `hash <file>`, `verify <file> [receipt.ots]`, and explicit `verify-offline` trusted-header comparison ([guide](OFFLINE_VERIFICATION.md)); also inside every package. Exit code encodes the result state. |
+| `dist/unaltered-cli-<v>.mjs` | **CLI** (Node >= 22): `--help` lists the commands, including the `verify-offline` trusted-header comparison ([guide](OFFLINE_VERIFICATION.md)); also inside every package, started by `unaltered` (Linux, macOS) or `unaltered.cmd` (Windows). Exit code encodes the result state. |
 | `dist/web/` | The multi-file site unpacked, for hosting. It needs a web server: opened from disk, browsers refuse its SRI-checked script and stylesheet (SR-3), so the packages' `README.txt` points local users to the single file. |
 | `dist/SHA256SUMS` | Checksums of the offline HTML, CLI bundle, Windows and macOS ZIPs, and Linux tarball. |
 | `dist/RELEASE-NOTES.md` | Draft release notes: the footer build code next to the `SHA256SUMS` lines, so the comparison the app's footer and About page ask for has a published value (SPEC 13). Not a release asset. The build code covers the bundles, stylesheet, page template and both CSPs. |
 
-The zip also contains its own `SHA256SUMS`, `README.txt`, `LICENSE`, `Open-Unaltered.cmd` (double-click launcher for Windows)
+The zip also contains its own `SHA256SUMS`, `README.txt`, `LICENSE`, `unaltered.cmd`, `Open-Unaltered.cmd` (double-click launcher for Windows)
 and `Verify-Checksums.ps1` (prints OK/MISMATCH per file against the zip's own `SHA256SUMS`, using `Get-FileHash`). Nothing in any artefact depends on the time, the
 path or the machine: two Linux builds and builds from Linux, Windows and macOS must be byte-identical (CI gates `build-test`, `windows`,
 `macos`, `reproducible-across-platforms`). Normal PR CI retains all five distributable artefacts plus `SHA256SUMS` from each OS;
