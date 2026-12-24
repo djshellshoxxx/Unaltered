@@ -2,8 +2,9 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { UnalteredError } from '../../src/core/errors';
 import { hashBlob } from '../../src/core/hash/hasher';
 import { stampBatch } from '../../src/core/ots/calendar';
+import { stripMetadata } from '../../src/core/strip';
 import { serializeProof } from '../../src/core/ots/codec';
-import { setLiveRegion } from '../../src/ui/dom';
+import { formatBytes, setLiveRegion } from '../../src/ui/dom';
 import { revokeAll } from '../../src/ui/download';
 import { setLang, t } from '../../src/ui/strings';
 import { MAX_BUNDLE_BYTES, uniqueCopyName } from '../../src/ui/views/stamp-bundle';
@@ -11,6 +12,10 @@ import { mountStamp, type StampView } from '../../src/ui/views/stamp';
 import { makeJpeg } from '../helpers/images';
 import { doc, FElement, installFakeDom } from './ui-fake-dom';
 
+vi.mock('../../src/core/strip', async (original) => {
+  const real = await original<typeof import('../../src/core/strip')>();
+  return { ...real, stripMetadata: vi.fn(real.stripMetadata) };
+});
 vi.mock('../../src/core/hash/hasher', () => ({ hashBlob: vi.fn() }));
 vi.mock('../../src/core/ots/calendar', async (original) => ({ ...await original<typeof import('../../src/core/ots/calendar')>(), stampBatch: vi.fn() }));
 
@@ -27,8 +32,11 @@ const calendars = [{ url: 'https://alice.btc.calendar.opentimestamps.org', ok: t
 
 const proto = FElement.prototype as unknown as { click?: () => void; remove?: () => void };
 
+const realStrip = (await vi.importActual<typeof import('../../src/core/strip')>('../../src/core/strip')).stripMetadata;
+
 beforeEach(() => {
   vi.resetAllMocks();
+  vi.mocked(stripMetadata).mockImplementation(realStrip);
   setLang('en');
   restore = installFakeDom();
   saved = [];
@@ -239,5 +247,169 @@ describe('batch actions', () => {
     expect(spoken).toHaveLength(1);
     expect(root.textContent).toContain(t('stamp.readySummary', { n: 0, m: 2 }));
     vi.useRealTimers();
+  });
+});
+
+const alerts = (): FElement[] => root.all().filter((n) => n.getAttribute('role') === 'alert');
+const failRun = (): UnalteredError => new UnalteredError('NET_FAILED', 'Only 0 of the 1 required calendar servers accepted the fingerprint.');
+const removeCard = (card: FElement): void => buttonIn(card, t('common.remove'))!.dispatch('click');
+
+describe('mixed list after changes', () => {
+  it('drops a failed run error once every remaining file has a receipt', async () => {
+    await add(text('a.txt'));
+    check(boxes(cards()[0]!)[0]!);
+    await stampAll();
+    await add(text('b.txt'));
+    check(boxes(cards()[1]!)[0]!);
+    vi.mocked(stampBatch).mockRejectedValueOnce(failRun());
+    create()!.dispatch('click');
+    await vi.waitFor(() => expect(alerts()).toHaveLength(1));
+    removeCard(cards()[1]!);
+    expect(alerts()).toHaveLength(0);
+    expect(root.textContent).not.toContain('Only 0 of the 1');
+    expect(root.textContent).toContain(t('stamp.pendingTitle'));
+  });
+
+  it('gives way to a file that is stamped under the name of a cleaned copy not yet downloaded', async () => {
+    await add(jpeg('photo.jpg'));
+    expect(links()).toEqual(['photo-cleaned.jpg']);
+    await add(text('photo-cleaned.jpg'));
+    expect(links()).toEqual(['photo (2)-cleaned.jpg']);
+    expect(cards()[0]!.textContent).not.toContain(t('stamp.nameClash', { name: 'photo-cleaned.jpg' }));
+  });
+
+  it('notes a name clash when the cleaned copy is already downloaded, until it is gone', async () => {
+    await add(jpeg('photo.jpg'));
+    cards()[0]!.all().find((n) => n.tagName === 'A')!.dispatch('click');
+    await add(jpeg('photo-cleaned.jpg'));
+    check(boxes(cards()[1]!)[0]!, false);
+    await vi.waitFor(() => expect(cards()[1]!.textContent).toContain(t('stamp.nameClash', { name: 'photo-cleaned.jpg' })));
+    removeCard(cards()[0]!);
+    expect(root.textContent).not.toContain(t('stamp.nameClash', { name: 'photo-cleaned.jpg' }));
+  });
+
+  it('mentions Try again in the hint only when a file can be retried', async () => {
+    await add(new File([Uint8Array.of(0xff, 0xd8, 0xff)], 'broken.jpg'));
+    expect(root.textContent).toContain(t('stamp.fixErrors'));
+    vi.mocked(hashBlob).mockRejectedValueOnce(new UnalteredError('INPUT_UNREADABLE', 'Could not read the file.'));
+    await add(text('a.txt'));
+    expect(root.textContent).toContain(t('stamp.fixErrorsRetry'));
+  });
+});
+
+describe('retry keeps the choices', () => {
+  for (const how of ['failed', 'cancelled'] as const) {
+    it(`keeps cleaning off after a ${how} read`, async () => {
+      const file = jpeg('p.jpg');
+      await add(file);
+      vi.mocked(hashBlob).mockImplementationOnce((_blob, options) => how === 'failed'
+        ? Promise.reject(new UnalteredError('INPUT_UNREADABLE', 'Could not read the file.'))
+        : new Promise((_, reject) => options!.signal!.addEventListener('abort', () => reject(new UnalteredError('ABORTED', 'Cancelled.')))));
+      check(boxes(cards()[0]!)[0]!, false);
+      if (how === 'cancelled') await vi.waitFor(() => expect(hashBlob).toHaveBeenCalledTimes(2));
+      if (how === 'cancelled') buttonIn(cards()[0]!, t('common.cancel'))!.dispatch('click');
+      await vi.waitFor(() => expect(buttonIn(cards()[0]!, t('stamp.retry'))).toBeDefined());
+      buttonIn(cards()[0]!, t('stamp.retry'))!.dispatch('click');
+      await vi.waitFor(() => expect(cards()[0]!.querySelector('.digest')).not.toBeNull());
+      expect(boxes(cards()[0]!)[0]!.checked).toBe(false);
+      expect(vi.mocked(hashBlob).mock.lastCall![0]).toBe(file);
+    });
+  }
+});
+
+describe('ZIP downloads and notes', () => {
+  const zipButton = (): FElement => root.querySelector('#stamp-zip-cleaned')!;
+  function holdReads(result: Promise<ArrayBuffer>): void {
+    vi.spyOn(Blob.prototype, 'arrayBuffer').mockReturnValue(result);
+  }
+
+  it('says why when the list changed while the archive was being read', async () => {
+    await add(jpeg('a.jpg'), jpeg('b.jpg'), jpeg('c.jpg'));
+    let release!: (value: ArrayBuffer) => void;
+    holdReads(new Promise((resolve) => { release = resolve; }));
+    zipButton().dispatch('click');
+    expect(zipButton().textContent).toBe(t('stamp.zipWorking'));
+    removeCard(cards()[2]!);
+    release(new ArrayBuffer(1));
+    await vi.waitFor(() => expect(root.textContent).toContain(t('stamp.zipChanged')));
+    expect(saved).toHaveLength(0);
+    expect(zipButton().textContent).toBe(t('stamp.zipCleaned'));
+  });
+
+  it('reports a failed archive once, without repeating it on unrelated steps', async () => {
+    await add(jpeg('a.jpg'), jpeg('b.jpg'), text('c.txt'));
+    holdReads(Promise.reject(new Error('nope')));
+    zipButton().dispatch('click');
+    await vi.waitFor(() => expect(alerts().map((n) => n.textContent)).toEqual([t('stamp.zipFailed')]));
+    const alert = alerts()[0];
+    check(boxes(cards()[2]!)[0]!);
+    expect(alerts()[0]).toBe(alert);
+  });
+
+  it('releases the archive URL after a minute', async () => {
+    await add(jpeg('a.jpg'), jpeg('b.jpg'));
+    vi.useFakeTimers({ toFake: ['setTimeout'] });
+    zipButton().dispatch('click');
+    await vi.waitFor(async () => { await vi.advanceTimersByTimeAsync(100); expect(saved).toHaveLength(1); });
+    vi.mocked(URL.revokeObjectURL).mockClear();
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(URL.revokeObjectURL).toHaveBeenCalledTimes(1);
+    vi.useRealTimers();
+  });
+
+  it('replaces the ZIP button above the size cap', async () => {
+    await add(jpeg('a.jpg'), jpeg('b.jpg'));
+    vi.spyOn(Blob.prototype, 'size', 'get').mockReturnValue(MAX_BUNDLE_BYTES);
+    view.relabel();
+    expect(zipButton()).toBeNull();
+    expect(root.textContent).toContain(t('stamp.zipTooLarge', { max: formatBytes(MAX_BUNDLE_BYTES) }));
+  });
+
+  it('notes a removed colour profile', async () => {
+    vi.mocked(stripMetadata).mockImplementationOnce(async (...args) => ({ ...await realStrip(...args), colorProfileRemoved: true }) as never);
+    await add(jpeg('a.jpg'));
+    expect(root.textContent).toContain(t('stamp.colorProfile'));
+  });
+
+  it('translates the pending guidance on a language switch', async () => {
+    await add(text('a.txt'));
+    check(boxes(cards()[0]!)[0]!);
+    await stampAll();
+    setLang('es');
+    view.relabel();
+    expect(root.textContent).toContain(t('stamp.pendingTitle'));
+  });
+});
+
+describe('Remove all with receipts that were not downloaded', () => {
+  async function stamped(): Promise<void> {
+    await add(text('a.txt'), text('b.txt'));
+    check(root.querySelector('#stamp-ack-all')!);
+    await stampAll();
+  }
+  const removeEverything = (): void => root.querySelector('#stamp-remove-all')!.dispatch('click');
+
+  it('asks first and keeps the list when declined', async () => {
+    const ask = vi.fn(() => false);
+    vi.stubGlobal('confirm', ask);
+    await stamped();
+    removeEverything();
+    expect(ask).toHaveBeenCalledWith(t('stamp.confirmRemoveAll', { n: 2 }));
+    expect(cards()).toHaveLength(2);
+    ask.mockReturnValue(true);
+    removeEverything();
+    expect(cards()).toHaveLength(0);
+    vi.unstubAllGlobals();
+  });
+
+  it('does not ask once the receipts ZIP was downloaded', async () => {
+    const ask = vi.fn(() => false);
+    vi.stubGlobal('confirm', ask);
+    await stamped();
+    buttonIn(root, t('stamp.zipReceipts'))!.dispatch('click');
+    removeEverything();
+    expect(ask).not.toHaveBeenCalled();
+    expect(cards()).toHaveLength(0);
+    vi.unstubAllGlobals();
   });
 });

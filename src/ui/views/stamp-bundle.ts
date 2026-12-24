@@ -1,7 +1,7 @@
 // Batch downloads for the Stamp view: names that keep every copy paired with its receipt, and a ZIP built on click.
 import { createStoredZip, uniqueNames, type ZipEntry } from '../../core/reports/stored-zip';
 import { el } from '../dom';
-import { cleanedName, downloadLink } from '../download';
+import { cleanedName, downloadLink, revokeOwner } from '../download';
 
 /** A ZIP is assembled in memory next to its sources, so larger sets are downloaded one file at a time. */
 export const MAX_BUNDLE_BYTES = 256 * 1024 * 1024;
@@ -20,13 +20,15 @@ export function uniqueCopyName(fileName: string, format: 'jpeg' | 'png' | 'wav' 
   return unused(stem + suffix);
 }
 
-/** Start a download of an archive made on demand; its handle is scoped and revoked like any other download. */
-export function saveZip(fileName: string, entries: readonly ZipEntry[], scope: { owner: object; key: string }): void {
+/** Start a download of an archive made on demand. It can be large, so its handle is released soon afterwards. */
+export function saveZip(fileName: string, entries: readonly ZipEntry[]): void {
   const blob = new Blob([createStoredZip(entries) as BlobPart], { type: 'application/zip' });
-  const link = downloadLink('', fileName, blob, 'application/zip', undefined, scope);
+  const owner = {};
+  const link = downloadLink('', fileName, blob, 'application/zip', undefined, { owner, key: 'zip' });
   document.body.appendChild(link);
   link.click();
   link.remove();
+  setTimeout(() => revokeOwner(owner), 60_000);
 }
 
 export function tooLargeToBundle(sizes: readonly number[]): boolean {

@@ -132,6 +132,11 @@ export const en = {
   'stamp.colorProfile': 'The colour profile was removed, so colours may look slightly different.',
   'stamp.calendarsPartial': '{ok} of {total} calendar servers accepted the fingerprint. That is enough, so receipt creation succeeded.',
   'stamp.partialReceipts': 'Files with a receipt: {n} of {m}. The others have none yet.',
+  'stamp.fixErrorsRetry': 'Try again or remove the files marked with a problem to continue.',
+  'stamp.nameClash': 'A cleaned copy in this list is also called {name}, so their receipts would share a name. Keep them in separate folders.',
+  'stamp.zipWorking': 'Preparing ZIP…',
+  'stamp.zipChanged': 'The list changed while the ZIP was being made. Press the button again.',
+  'stamp.confirmRemoveAll': 'Receipts not yet downloaded: {n}. They cannot be recovered. Remove all files anyway?',
 
   'verify.title': 'Check a file against a receipt.',
   'verify.step1': '1. The file',
@@ -407,6 +412,11 @@ const es: Table = {
   'stamp.colorProfile': 'Se quitó el perfil de color, así que los colores pueden verse algo distintos.',
   'stamp.calendarsPartial': '{ok} de {total} servidores de calendario aceptaron la huella. Es suficiente, así que el recibo se creó correctamente.',
   'stamp.partialReceipts': 'Archivos con recibo: {n} de {m}. Los demás aún no tienen ninguno.',
+  'stamp.fixErrorsRetry': 'Intenta de nuevo o quita los archivos marcados con un problema para continuar.',
+  'stamp.nameClash': 'Una copia limpia de esta lista también se llama {name}, así que sus recibos tendrían el mismo nombre. Guárdalos en carpetas distintas.',
+  'stamp.zipWorking': 'Preparando el ZIP…',
+  'stamp.zipChanged': 'La lista cambió mientras se creaba el ZIP. Pulsa el botón otra vez.',
+  'stamp.confirmRemoveAll': 'Recibos sin descargar: {n}. No se pueden recuperar. ¿Quitar todos los archivos de todos modos?',
 
   'verify.title': 'Comprueba un archivo con un recibo.',
   'verify.step1': '1. El archivo',

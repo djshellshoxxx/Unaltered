@@ -36,6 +36,7 @@ interface Item {
   ackHidden: boolean;
   ackOrientation: boolean;
   proof: Uint8Array | null;
+  downloadedReceipt: boolean;
   certificate: { receipt: Uint8Array; view: ArchivalCertificateView } | null;
   label: string;
   savedToList: boolean | null;
@@ -74,15 +75,16 @@ export function mountStamp(root: HTMLElement): StampView {
   let stampError: string | null = null;
   let selectionError: 'stamp.batchLimit' | 'stamp.batchBusy' | null = null;
   let zipping = false;
-  let zipFailed = false;
+  let zipError: 'stamp.zipFailed' | 'stamp.zipChanged' | null = null;
+  let shownZipError = '';
   let wasBusy = false;
   let wasAllReady = false;
   let shownResult = '';
-  const zips = {};
 
   const list = el('div', { class: 'items', role: 'list' });
   const selectionNotice = el('div', { class: 'selection-notice' });
   const bulk = el('div', { class: 'bulk' });
+  const zipNotice = el('div', { class: 'zip-notice' });
   const actions = el('div', { class: 'actions' });
   const result = el('div', { class: 'stamp-result', 'aria-live': 'polite' });
 
@@ -103,14 +105,29 @@ export function mountStamp(root: HTMLElement): StampView {
 
   const receiptFor = (it: Item): string => receiptName(it.copyName ?? it.file.name);
 
+  const freeCopyName = (it: Item, format: Parameters<typeof uniqueCopyName>[1]): string =>
+    uniqueCopyName(it.file.name, format, items.filter((other) => other !== it).map((other) => other.copyName ?? other.file.name));
+  const sameReceiptName = (a: Item, b: Item): boolean => receiptFor(a).toLowerCase() === receiptFor(b).toLowerCase();
+  // A copy still sharing its name with a file stamped as is: it was saved or stamped under it before that file arrived.
+  const nameClash = (it: Item): boolean => !it.busy && !it.copyName && items.some((o) => o !== it && !!o.copyName && sameReceiptName(o, it));
+
+  // A file stamped as is keeps its own name, so a cleaned copy that took it first gives way while nothing relies on it.
+  function reclaimName(it: Item): void {
+    for (const other of items) {
+      const c = cleanedOf(other);
+      if (other === it || !c || other.downloadedCleaned || other.proof || !sameReceiptName(other, it)) continue;
+      other.copyName = freeCopyName(other, c.format);
+      refreshItem(other);
+    }
+  }
+
   // Items that still need the "may contain hidden data" acknowledgement before their first receipt.
   const needsAck = (it: Item): boolean => !it.busy && !it.error && !!it.hash && !it.proof && !cleanedOf(it);
 
   function enqueue(it: Item): void {
     it.abort.abort();
     revokeOwner(it);
-    revokeOwner(zips);
-    zipFailed = false;
+    zipError = null;
     it.abort = new AbortController();
     it.busy = true;
     it.queued = true;
@@ -120,6 +137,7 @@ export function mountStamp(root: HTMLElement): StampView {
     it.copyName = null;
     // A receipt belongs to the previous byte target; changing cleaning requires a new stamp.
     it.proof = null;
+    it.downloadedReceipt = false;
     it.savedToList = null;
     lastCalendars = null;
     stampError = null;
@@ -177,9 +195,10 @@ export function mountStamp(root: HTMLElement): StampView {
         }
         if (out.kind === 'cleaned') {
           target = out.output;
-          it.copyName = uniqueCopyName(it.file.name, out.format, items.filter((other) => other !== it).map((other) => other.copyName ?? other.file.name));
+          it.copyName = freeCopyName(it, out.format);
         }
       }
+      if (!it.copyName) reclaimName(it);
       const hash = await hashBlob(target, {
         signal,
         onProgress: (done) => {
@@ -298,6 +317,8 @@ export function mountStamp(root: HTMLElement): StampView {
       );
     }
 
+    if (nameClash(it)) kids.push(el('p', { class: 'warn name-clash' }, t('stamp.nameClash', { name: it.file.name })));
+
     if (it.proof) {
       if (it.certificate?.receipt !== it.proof) {
         it.certificate?.view.dispose();
@@ -310,7 +331,7 @@ export function mountStamp(root: HTMLElement): StampView {
         el(
           'div',
           { class: 'notice ok' },
-          downloadLink(t('stamp.downloadReceipt', { name }), name, it.proof, 'application/octet-stream', undefined, { owner: it, key: 'receipt' }),
+          downloadLink(t('stamp.downloadReceipt', { name }), name, it.proof, 'application/octet-stream', () => (it.downloadedReceipt = true), { owner: it, key: 'receipt' }),
           el('p', { class: 'muted' }, t('stamp.receiptName')),
           it.certificate.view.root,
           shareRow(it),
@@ -383,13 +404,13 @@ export function mountStamp(root: HTMLElement): StampView {
 
   function drop(it: Item): void {
     revokeOwner(it);
-    revokeOwner(zips);
-    zipFailed = false;
+    zipError = null;
     it.certificate?.view.dispose();
     items.splice(items.indexOf(it), 1);
     it.card.remove();
     selectionError = null;
-    if (items.length === 0) {
+    // A failed run is about files still waiting for a receipt; with none left its error would blame good receipts.
+    if (items.length === 0 || (stampError && items.every((i) => i.proof))) {
       lastCalendars = null;
       stampError = null;
     }
@@ -397,6 +418,9 @@ export function mountStamp(root: HTMLElement): StampView {
 
   function removeAll(): void {
     if (stamping) return;
+    // Receipts exist only in memory, and this button sits next to the one that saves them.
+    const unsaved = items.filter((i) => i.proof && !i.downloadedReceipt).length;
+    if (unsaved > 0 && !confirm(t('stamp.confirmRemoveAll', { n: unsaved }))) return;
     // Empty the queue first so that aborting a running file cannot start a waiting one.
     pending.length = 0;
     for (const it of items.slice()) {
@@ -423,19 +447,24 @@ export function mountStamp(root: HTMLElement): StampView {
       return c && !it.busy && !it.error ? [{ it, c, name: it.copyName! }] : [];
     });
     zipping = true;
-    zipFailed = false;
+    zipError = null;
+    refreshActions();
     try {
       const entries = await Promise.all(picked.map(async ({ c, name }) => ({ name, data: new Uint8Array(await c.output.arrayBuffer()) })));
-      // A file removed or re-processed while reading makes the archive stale; the user can press again.
-      if (picked.every(({ it, c }) => items.includes(it) && it.outcome === c)) {
-        saveZip('unaltered-cleaned.zip', entries, { owner: zips, key: 'cleaned' });
+      // Building the archive blocks the page; let the busy label paint first.
+      await new Promise((resolve) => setTimeout(resolve, 30));
+      // A file removed, re-processed or renamed meanwhile makes the archive stale.
+      if (picked.every(({ it, c, name }) => items.includes(it) && it.outcome === c && it.copyName === name)) {
+        saveZip('unaltered-cleaned.zip', entries);
         for (const { it } of picked) {
           it.downloadedCleaned = true;
           refreshItem(it);
         }
+      } else {
+        zipError = 'stamp.zipChanged';
       }
     } catch {
-      zipFailed = true;
+      zipError = 'stamp.zipFailed';
     }
     zipping = false;
     refreshActions();
@@ -446,10 +475,11 @@ export function mountStamp(root: HTMLElement): StampView {
     const stamped = items.filter((it) => it.proof).sort((a, b) => Number(!a.copyName) - Number(!b.copyName));
     const names = uniqueNames(stamped.map(receiptFor), '.ots');
     try {
-      saveZip('unaltered-receipts.zip', stamped.map((it, i) => ({ name: names[i]!, data: it.proof! })), { owner: zips, key: 'receipts' });
-      zipFailed = false;
+      saveZip('unaltered-receipts.zip', stamped.map((it, i) => ({ name: names[i]!, data: it.proof! })));
+      stamped.forEach((it) => (it.downloadedReceipt = true));
+      zipError = null;
     } catch {
-      zipFailed = true;
+      zipError = 'stamp.zipFailed';
     }
     refreshActions();
   }
@@ -490,6 +520,7 @@ export function mountStamp(root: HTMLElement): StampView {
         ackHidden: false,
         ackOrientation: false,
         proof: null,
+        downloadedReceipt: false,
         certificate: null,
         label: '',
         savedToList: null,
@@ -565,21 +596,29 @@ export function mountStamp(root: HTMLElement): StampView {
     });
     const proofs = items.flatMap((it) => (it.proof ? [it.proof.length] : []));
     const bundles: [number[], string, string, () => void][] = [
-      [copies, 'stamp-zip-cleaned', t('stamp.zipCleaned'), () => void zipCleaned()],
+      [copies, 'stamp-zip-cleaned', t(zipping ? 'stamp.zipWorking' : 'stamp.zipCleaned'), () => void zipCleaned()],
       [proofs, 'stamp-zip-receipts', t('stamp.zipReceipts'), zipReceipts],
     ];
     for (const [sizes, id, label, run] of bundles) {
       if (sizes.length < 2) continue;
       kids.push(tooLargeToBundle(sizes) ? el('p', { class: 'muted' }, t('stamp.zipTooLarge', { max: formatBytes(MAX_BUNDLE_BYTES) })) : bundleButton(id, label, run));
     }
-    if (zipFailed) kids.push(el('p', { class: 'error', role: 'alert' }, t('stamp.zipFailed')));
     if (items.length > 1) kids.push(bundleButton('stamp-remove-all', t('stamp.removeAll'), removeAll, stamping));
     setChildren(bulk, ...kids);
+
+    // Rebuilt only when the message changes, so that unrelated steps do not repeat the alert.
+    const message = zipError ? t(zipError) : '';
+    if (message !== shownZipError) {
+      shownZipError = message;
+      setChildren(zipNotice, message ? el('p', { class: 'error', role: 'alert' }, message) : null);
+    }
   }
 
   function refreshActions(): void {
     setChildren(selectionNotice, selectionError ? el('p', { class: 'error', role: 'alert' }, t(selectionError, { max: MAX_STAMP_FILES })) : null);
     refreshBulk();
+    // Adding, removing or re-processing one file can create or resolve a clash on another card.
+    for (const it of items) if (nameClash(it) !== !!it.card.querySelector('.name-clash')) refreshItem(it);
     const unstamped = items.filter((i) => !i.proof);
     const allReady = unstamped.every(ready);
     const kids: (Node | null)[] = [];
@@ -592,7 +631,7 @@ export function mountStamp(root: HTMLElement): StampView {
         ),
       );
       if (stamping) kids.push(el('button', { type: 'button', class: 'button', onclick: () => stampAbort?.abort() }, t('common.cancel')));
-      if (!allReady && !stamping) kids.push(el('p', { class: 'muted' }, unstamped.some((i) => i.error) ? t('stamp.fixErrors') : t('stamp.completeSteps')));
+      if (!allReady && !stamping) kids.push(el('p', { class: 'muted' }, !unstamped.some((i) => i.error) ? t('stamp.completeSteps') : unstamped.some((i) => i.error && i.error.kind !== 'rejected') ? t('stamp.fixErrorsRetry') : t('stamp.fixErrors')));
     }
     setChildren(actions, ...kids);
     refreshResult();
@@ -664,6 +703,7 @@ export function mountStamp(root: HTMLElement): StampView {
       selectionNotice,
       list,
       bulk,
+      zipNotice,
       actions,
       result,
       el('p', { class: 'muted' }, t('copy.visibleToServers')),

@@ -25,7 +25,7 @@ test('cancelling a file while it is being fingerprinted settles the item instead
   await expect(item.locator('[role=alert]')).toHaveText('Cancelled. Try again, or remove this file.');
   await expect(item.locator('progress')).toHaveCount(0);
   await expect(item.getByRole('button', { name: 'Cancel', exact: true })).toHaveCount(0);
-  await expect(page.locator('.stamp .actions, #stamp .actions').getByText('Remove files marked with a problem to continue.')).toBeVisible();
+  await expect(page.locator('.stamp .actions, #stamp .actions').getByText('Try again or remove the files marked with a problem to continue.')).toBeVisible();
   expect(await page.evaluate(() => (window as unknown as { __workers: { terminated: number } }).__workers.terminated)).toBe(1);
   await expect(page.locator('#stamp-file')).toBeFocused();
 
