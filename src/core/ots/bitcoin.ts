@@ -42,7 +42,10 @@ export const blockTimeUtc = (header: BlockHeader): string => new Date(header.tim
 const HEX64 = /^[0-9a-f]{64}$/;
 const HEX160 = /^[0-9a-f]{160}$/;
 
-/** Esplora-compatible API (mempool.space, blockstream.info). */
+/**
+ * Esplora-compatible API (mempool.space, blockstream.info). A source remembers the headers it received, never failures:
+ * files stamped together share a block, so use one set of sources for all receipts of a run and a new one per run.
+ */
 export function esploraSource(baseUrl: string, net?: Partial<NetPolicy>): HeaderSource {
   const base = baseUrl.replace(/\/+$/, '');
   const id = new URL(base).host;
@@ -51,17 +54,23 @@ export function esploraSource(baseUrl: string, net?: Partial<NetPolicy>): Header
     if (res.status !== 200) throw new UnalteredError('NET_HTTP', `A block explorer answered with status ${res.status}.`);
     return new TextDecoder().decode(res.bytes).trim().toLowerCase();
   };
+  const lookUp = async (height: number, signal?: AbortSignal): Promise<Uint8Array> => {
+    if (!Number.isSafeInteger(height) || height < 0) throw new UnalteredError('INPUT_INVALID', 'Invalid block height.');
+    const hash = await text(`/api/block-height/${height}`, signal);
+    if (!HEX64.test(hash)) throw new UnalteredError('SOURCE_INVALID', 'A block explorer sent an invalid block hash.');
+    const hdr = await text(`/api/block/${hash}/header`, signal);
+    if (!HEX160.test(hdr)) throw new UnalteredError('SOURCE_INVALID', 'A block explorer sent an invalid block header.');
+    const raw = fromHex(hdr);
+    if (parseHeader(raw).hashHex !== hash) throw new UnalteredError('SOURCE_INVALID', 'A block explorer sent a header that does not match its block hash.');
+    return raw;
+  };
+  const known = new Map<number, Uint8Array>();
   return {
     id,
     async fetchHeader(height, signal) {
-      if (!Number.isSafeInteger(height) || height < 0) throw new UnalteredError('INPUT_INVALID', 'Invalid block height.');
-      const hash = await text(`/api/block-height/${height}`, signal);
-      if (!HEX64.test(hash)) throw new UnalteredError('SOURCE_INVALID', 'A block explorer sent an invalid block hash.');
-      const hdr = await text(`/api/block/${hash}/header`, signal);
-      if (!HEX160.test(hdr)) throw new UnalteredError('SOURCE_INVALID', 'A block explorer sent an invalid block header.');
-      const raw = fromHex(hdr);
-      if (parseHeader(raw).hashHex !== hash) throw new UnalteredError('SOURCE_INVALID', 'A block explorer sent a header that does not match its block hash.');
-      return raw;
+      const raw = known.get(height) ?? (await lookUp(height, signal));
+      known.set(height, raw);
+      return raw.slice();
     },
   };
 }

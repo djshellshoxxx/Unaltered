@@ -5,11 +5,11 @@ import fc from 'fast-check';
 import { describe, expect, it } from 'vitest';
 import { concat, toHex } from '../../src/core/bytes';
 import { UnalteredError } from '../../src/core/errors';
-import type { HeaderSource } from '../../src/core/ots/bitcoin';
+import { esploraSource, type HeaderSource } from '../../src/core/ots/bitcoin';
 import { serializeProof } from '../../src/core/ots/codec';
 import type { TsNode } from '../../src/core/ots/types';
 import { verify, type VerifyReport } from '../../src/core/ots/verify';
-import { makeHeader } from '../helpers/chain';
+import { explorer, makeHeader, routerFetch, text } from '../helpers/chain';
 
 const digest = sha256(new TextEncoder().encode('several blocks'));
 const HOSTS = ['mempool.space', 'blockstream.info'] as const;
@@ -166,5 +166,42 @@ describe('naming the explorers behind a result', () => {
     expect(all).not.toHaveProperty('sourcesDisagreeing');
     const extra = await run([...HOSTS.map((id) => source(id, async () => h.raw)), source('third.example', down)], ots);
     expect(extra).toMatchObject({ state: 'VERIFIED', bitcoin: { sourcesAgreeing: [...HOSTS] }, sourcesFailed: ['third.example'] });
+  });
+});
+
+describe('one set of sources used for several receipts', () => {
+  const setup = (fail: (url: URL) => boolean = () => false) => {
+    const { ots, roots } = receipt([5]);
+    const raw = makeHeader(roots[0]!).raw;
+    const asked: string[] = [];
+    const fetchImpl = routerFetch((url) => (asked.push(url.host), fail(url) ? text('Too many requests', 429) : null), ...HOSTS.map((h) => explorer(h, { 5: raw })));
+    return { ots, asked, config: () => ({ sources: HOSTS.map((h) => esploraSource(`https://${h}`, { fetchImpl })), minSources: 2 }) };
+  };
+
+  it('asks an explorer once for a block that several receipts share', async () => {
+    const { ots, asked, config } = setup();
+    const cfg = config();
+    for (let i = 0; i < 4; i++) expect(await verify(digest, ots, cfg)).toMatchObject({ state: 'VERIFIED', bitcoin: { height: 5, sourcesAgreeing: [...HOSTS] } });
+    expect(asked).toHaveLength(4); // height and header, from each of two explorers
+    await verify(digest, ots, config());
+    expect(asked).toHaveLength(8);
+  });
+
+  it('asks again after a failure, and never lets one explorer answer for another', async () => {
+    let limited = true;
+    const { ots, config } = setup((url) => limited && url.host === HOSTS[1]);
+    const cfg = config();
+    expect(await verify(digest, ots, cfg)).toMatchObject({ state: 'UNREACHABLE', sourcesFailed: [HOSTS[1]] });
+    expect((await verify(digest, ots, cfg)).state).toBe('UNREACHABLE');
+    limited = false;
+    expect((await verify(digest, ots, cfg)).state).toBe('VERIFIED');
+  });
+
+  it('hands out copies, so a caller cannot change what a later receipt is compared with', async () => {
+    const { ots, config } = setup();
+    const cfg = config();
+    (await cfg.sources[0]!.fetchHeader(5)).fill(0);
+    (await cfg.sources[0]!.fetchHeader(5)).fill(0);
+    expect((await verify(digest, ots, cfg)).state).toBe('VERIFIED');
   });
 });
