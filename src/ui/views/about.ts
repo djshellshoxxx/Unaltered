@@ -1,5 +1,5 @@
 // About / "How to check independently" (UI-3, UI-4, FR-8, section 3.1).
-import { copyText, el, setChildren } from '../dom';
+import { announce, copyText, el, setChildren } from '../dom';
 import { t } from '../strings';
 
 export function localNodeInstructions(): HTMLElement {
@@ -14,10 +14,15 @@ export function localNodeInstructions(): HTMLElement {
     el('summary', {}, t('about.l2.summary')),
     el('p', {}, t('about.l2.intro')),
     el('pre', { class: 'cmd', tabindex: 0, 'aria-label': t('about.l2.cmdAria') }, cmds),
-    el('button', { type: 'button', class: 'button small', onclick: async (e: Event) => ((e.target as HTMLElement).textContent = (await copyText(cmds)) ? t('common.copied') : t('common.copyFailed')) }, t('common.copy')),
+    el('button', { type: 'button', class: 'button small', onclick: async (e: Event) => {
+      const button = e.target as HTMLElement;
+      const outcome = t((await copyText(cmds)) ? 'common.copied' : 'common.copyFailed');
+      button.textContent = outcome;
+      announce(outcome); // a changed button label is not reliably spoken (WCAG 4.1.3)
+    } }, t('common.copy')),
     el('ol', {}, el('li', {}, t('about.l2.step1')), el('li', {}, t('about.l2.step2')), el('li', {}, t('about.l2.step3'))),
     el('p', { class: 'muted' }, t('about.l2.note')),
-    el('p', {}, el('a', { href: 'https://opentimestamps.org', rel: 'noreferrer noopener', target: '_blank' }, 'opentimestamps.org')),
+    el('p', { class: 'link-list' }, el('a', { href: 'https://opentimestamps.org', rel: 'noreferrer noopener', target: '_blank' }, 'opentimestamps.org')),
   );
 }
 
@@ -27,7 +32,7 @@ export function referenceUpgradeInstructions(): HTMLElement {
     'details', { class: 'l2 reference-upgrade' },
     el('summary', {}, t('upgrade.referenceSummary')),
     el('p', {}, t('upgrade.referenceIntro')),
-    el('p', {}, el('a', { href: 'https://github.com/opentimestamps/opentimestamps-client#installation',
+    el('p', { class: 'link-list' }, el('a', { href: 'https://github.com/opentimestamps/opentimestamps-client#installation',
       rel: 'noreferrer noopener', target: '_blank' }, t('upgrade.referenceInstall'))),
     el('p', {}, t('upgrade.referenceCopy')),
     el('pre', { class: 'cmd', tabindex: 0, 'aria-label': t('upgrade.referenceCmdAria') }, 'ots upgrade receipt.ots'),
@@ -76,7 +81,7 @@ export function mountAbout(root: HTMLElement): void {
     el('section', { class: 'technology-credits', 'aria-label': t('about.sources.title') },
       el('h3', {}, t('about.sources.title')),
       el('p', {}, t('about.sources.intro')),
-      el('ul', {},
+      el('ul', { class: 'link-list' },
         ...([
           ['https://opentimestamps.org', 'about.sources.ots'],
           ['https://github.com/opentimestamps/opentimestamps-client', 'about.sources.client'],

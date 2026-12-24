@@ -1,41 +1,3 @@
-:root {
-  --bg: #ffffff;
-  --fg: #16181d;
-  --muted: #4a5160;
-  --line: #c9ced8;
-  --card: #f5f7fa;
-  --primary: #a33412;
-  --primary-fg: #ffffff;
-  --ok-bg: #e4f5e8;
-  --ok-fg: #0b5a22;
-  --warn-bg: #fff3d6;
-  --warn-fg: #6b4200;
-  --bad-bg: #fde7e7;
-  --bad-fg: #8a1111;
-  --info-bg: #e5eefc;
-  --info-fg: #0f3f8f;
-  --focus: #b35c00;
-}
-@media (prefers-color-scheme: dark) {
-  :root {
-    --bg: #0E1116;
-    --fg: #E6E8EC;
-    --muted: #A8B2BC;
-    --line: #3b4252;
-    --card: #171B22;
-    --primary: #4FB6C4;
-    --primary-fg: #0E1116;
-    --ok-bg: #123320;
-    --ok-fg: #9ae6b0;
-    --warn-bg: #3a2c08;
-    --warn-fg: #ffd98a;
-    --bad-bg: #3d1414;
-    --bad-fg: #ffb4b4;
-    --info-bg: #14264a;
-    --info-fg: #b6d0ff;
-    --focus: #ffb454;
-  }
-}
 * { box-sizing: border-box; }
 html { font-size: 100%; }
 body {
@@ -143,34 +105,6 @@ footer a { display: inline-flex; align-items: center; min-height: 44px; min-widt
 
 
 /* 2026 visual refresh: local CSS only; no remote fonts, images, scripts, or relaxed CSP. */
-:root {
-  --bg: #f5f7fb;
-  --fg: #172238;
-  --muted: #4e5e74;
-  --line: #cdd6e4;
-  --card: #ffffff;
-  --primary: #245cdb;
-  --primary-fg: #ffffff;
-  --focus: #995000;
-  --surface-elevated: #ffffff;
-  --surface-soft: #edf3fc;
-  --shadow: 0 14px 42px rgba(25, 42, 78, .075);
-}
-@media (prefers-color-scheme: dark) {
-  :root {
-    --bg: #0c1220;
-    --fg: #f1f5fd;
-    --muted: #b4c3d8;
-    --line: #34435b;
-    --card: #172235;
-    --primary: #9bc2ff;
-    --primary-fg: #09162c;
-    --focus: #ffd17c;
-    --surface-elevated: #19263a;
-    --surface-soft: #111d30;
-    --shadow: 0 16px 48px rgba(0, 0, 0, .24);
-  }
-}
 html { min-width: 280px; }
 body {
   min-height: 100vh;
@@ -316,7 +250,8 @@ footer {
   .drop { border-width: 3px; }
 }
 
-/* Presentation-only enhancement: existing Stamp/Verify/About/Settings and QR tools remain mounted. */
+/* Presentation-only enhancement: existing Stamp/Verify/About/Settings and QR tools remain mounted.
+   One dark theme for every system preference. */
 :root {
   --bg: #0e1116; --fg: #e6e8ec; --muted: #bac6d0; --line: #35424d;
   --card: #171e27; --primary: #72d0dc; --primary-fg: #081217;
@@ -327,14 +262,6 @@ footer {
   --bad-bg: #3d1414; --bad-fg: #ffbdbd;
   --info-bg: #142c3b; --info-fg: #b9e8ff;
   color-scheme: dark;
-}
-@media (prefers-color-scheme: dark) {
-  :root {
-    --bg: #0e1116; --fg: #e6e8ec; --muted: #bac6d0; --line: #35424d;
-    --card: #171e27; --primary: #72d0dc; --primary-fg: #081217;
-    --focus: #ffd17c; --surface-elevated: #19222c; --surface-soft: #121a22;
-    --shadow: 0 14px 42px rgba(0,0,0,.2);
-  }
 }
 body { background: radial-gradient(ellipse 65rem 32rem at 50% -12rem, rgba(79,182,196,.13), transparent 75%), var(--bg); }
 .brand {
@@ -393,3 +320,18 @@ html[lang="es"] .intro-es { display:block; }
 .cdl-home:focus-visible { outline: 3px solid #4FB6C4; outline-offset: 3px; }
 .cdl-network { margin: 0 auto; padding: 1rem; max-width: 100%; }
 @media print { .cdl-home { color: #111; background: #fff; border-color: #555; } }
+
+/* Long file names and hosts wrap instead of widening the page (WCAG 1.4.10). Views may also use these classes:
+   .wrap for any text holder, .result-list for up to 50 result rows, .link-list for stand-alone links. */
+main, footer, .wrap { overflow-wrap: anywhere; min-width: 0; }
+.button, button { max-width: 100%; }
+dl.details { grid-template-columns: max-content minmax(0, 1fr); }
+@media (max-width: 480px) { dl.details { grid-template-columns: minmax(0, 1fr); } }
+.result-list, .batch-results ul { list-style: none; padding: 0; }
+.result-list > li, .batch-results li { border-top: 1px solid var(--line); padding: 0.5rem 0; }
+.link-list a { display: inline-flex; align-items: center; min-height: 44px; }
+/* Every disclosure is a 44px target; list-item keeps the expand marker that display:flex removed. */
+summary { min-height: 44px; padding: 0.6rem 0; cursor: pointer; }
+details.l2 summary { display: list-item; }
+/* Forced colours paint transparent borders, so the current tab needs a cue that is not a border colour. */
+@media (forced-colors: active) { nav a[aria-current='page'] { text-decoration: underline; } }
