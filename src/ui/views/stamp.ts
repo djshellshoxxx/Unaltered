@@ -115,10 +115,7 @@ export function mountStamp(root: HTMLElement): StampView {
 
   // A receipt exists only in memory until it is downloaded.
   const unsaved = (it: Item): boolean => !!it.proof && !it.downloadedReceipt;
-  function mayDiscard(going: Item[]): boolean {
-    const n = going.filter(unsaved).length;
-    return n === 0 || confirm(t('stamp.confirmRemoveAll', { n }));
-  }
+  const mayDiscard = (it: Item): boolean => !unsaved(it) || confirm(t('stamp.confirmDiscard'));
   // Listening only while something can be lost: a permanent listener costs the back/forward cache.
   function guardUnsaved(): void {
     if (items.some(unsaved)) window.addEventListener('beforeunload', holdPage);
@@ -280,7 +277,7 @@ export function mountStamp(root: HTMLElement): StampView {
           el('input', { type: 'checkbox', 'data-key': 'strip', checked: it.strip, disabled: stamping, onchange: (e: Event) => {
             const box = e.target as HTMLInputElement;
             // Processing the file again discards its receipt.
-            if (!mayDiscard([it])) {
+            if (!mayDiscard(it)) {
               box.checked = it.strip;
               return;
             }
@@ -360,14 +357,16 @@ export function mountStamp(root: HTMLElement): StampView {
       }
       it.certificate.view.relabel();
       const name = receiptFor(it);
+      const link = downloadLink(t('stamp.downloadReceipt', { name }), name, it.proof, 'application/octet-stream', () => {
+        it.downloadedReceipt = true;
+        guardUnsaved();
+      }, { owner: it, key: 'receipt' });
+      link.setAttribute('data-key', 'receipt');
       kids.push(
         el(
           'div',
           { class: 'notice ok' },
-          downloadLink(t('stamp.downloadReceipt', { name }), name, it.proof, 'application/octet-stream', () => {
-            it.downloadedReceipt = true;
-            guardUnsaved();
-          }, { owner: it, key: 'receipt' }),
+          link,
           el('p', { class: 'muted' }, t('stamp.receiptName')),
           it.certificate.view.root,
           shareRow(it),
@@ -452,7 +451,8 @@ export function mountStamp(root: HTMLElement): StampView {
   function removeAll(): void {
     if (stamping) return;
     // This button sits next to the one that saves the receipts.
-    if (!mayDiscard(items)) return;
+    const n = items.filter(unsaved).length;
+    if (n > 0 && !confirm(t('stamp.confirmRemoveAll', { n }))) return;
     // Empty the queue first so that aborting a running file cannot start a waiting one.
     pending.length = 0;
     for (const it of items.slice()) {
@@ -517,7 +517,7 @@ export function mountStamp(root: HTMLElement): StampView {
   }
 
   function remove(it: Item): void {
-    if (stamping || !items.includes(it) || !mayDiscard([it])) return;
+    if (stamping || !items.includes(it) || !mayDiscard(it)) return;
     const hadFocus = it.card.contains(document.activeElement);
     it.abort.abort();
     if (it.queued) pending.splice(pending.indexOf(it), 1);
@@ -567,7 +567,7 @@ export function mountStamp(root: HTMLElement): StampView {
     refreshActions();
   }
 
-  async function createReceipt(): Promise<void> {
+  async function createReceipt(byPointer: boolean): Promise<void> {
     // Files that already have a receipt keep it: the user may have downloaded it.
     const submitted = items.filter((i) => !i.proof);
     if (stamping || submitted.length === 0 || !submitted.every(ready)) return;
@@ -577,7 +577,7 @@ export function mountStamp(root: HTMLElement): StampView {
     stampError = null;
     lastCalendars = null;
     stampAbort = new AbortController();
-    if (held) result.focus();
+    if (held) result.focus({ preventScroll: true });
     refreshActions();
     items.forEach(refreshItem);
     try {
@@ -599,14 +599,16 @@ export function mountStamp(root: HTMLElement): StampView {
     if (selectionError === 'stamp.batchBusy') selectionError = null;
     items.forEach(refreshItem);
     refreshActions();
-    if (held) settleFocus(!submitted[0]!.proof);
+    // A new receipt exists only here, so the next key press should reach it; without one, the start button again.
+    const target = submitted[0]!.card.querySelector<HTMLElement>('[data-key="receipt"]') ?? actions.querySelector<HTMLElement>('.primary');
+    // Someone who clicked sees where they are, and the page must not jump away from there.
+    if (held && !movedOn()) target?.focus({ preventScroll: byPointer });
   }
 
-  // The start button again after an error or a cancel, else the result; never pulling back someone who moved on.
-  function settleFocus(failed: boolean): void {
+  // Never pull back someone who went elsewhere during the run.
+  function movedOn(): boolean {
     const at = document.activeElement;
-    if (at && at.isConnected && at !== document.body && !result.contains(at) && !actions.contains(at)) return;
-    (failed ? actions.querySelector<HTMLElement>('.primary') : result)?.focus();
+    return !!at && at.isConnected && at !== document.body && !result.contains(at) && !actions.contains(at);
   }
 
   function refreshBulk(): void {
@@ -672,7 +674,7 @@ export function mountStamp(root: HTMLElement): StampView {
       kids.push(
         el(
           'button',
-          { type: 'button', class: 'button primary big', disabled: !allReady || stamping, onclick: () => void createReceipt() },
+          { type: 'button', class: 'button primary big', disabled: !allReady || stamping, onclick: (e: Event) => void createReceipt((e as MouseEvent).detail > 0) },
           stamping ? t('stamp.creating') : unstamped.length > 1 ? t('stamp.createMany', { n: unstamped.length }) : t('stamp.create'),
         ),
       );
@@ -757,6 +759,10 @@ export function mountStamp(root: HTMLElement): StampView {
     );
   }
 
+  // Focus moves to another control while Enter may still be down; its key repeat must not press that one too.
+  root.addEventListener('keydown', (e) => {
+    if (e.repeat && e.key === 'Enter') e.preventDefault();
+  });
   renderFrame();
   refreshActions();
   return {

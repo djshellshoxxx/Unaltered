@@ -149,6 +149,7 @@ export const en = {
   'stamp.zipWorking': 'Preparing ZIP…',
   'stamp.zipChanged': 'The list changed while the ZIP was being made. Press the button again.',
   'stamp.confirmRemoveAll': 'Receipts not yet downloaded: {n}. They cannot be recovered. Remove all files anyway?',
+  'stamp.confirmDiscard': 'This receipt has not been downloaded and cannot be recovered. Discard it anyway?',
 
   'verify.title': 'Check a file against a receipt.',
   'verify.step1': '1. The file',
@@ -500,6 +501,7 @@ const es: Table = {
   'stamp.zipWorking': 'Preparando el ZIP…',
   'stamp.zipChanged': 'La lista cambió mientras se creaba el ZIP. Pulsa el botón otra vez.',
   'stamp.confirmRemoveAll': 'Recibos sin descargar: {n}. No se pueden recuperar. ¿Quitar todos los archivos de todos modos?',
+  'stamp.confirmDiscard': 'Este recibo no se ha descargado y no se puede recuperar. ¿Descartarlo de todos modos?',
 
   'verify.title': 'Comprueba un archivo con un recibo.',
   'verify.step1': '1. El archivo',

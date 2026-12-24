@@ -112,7 +112,7 @@ describe('a receipt that was never downloaded is not destroyed without a questio
   it('Remove asks and keeps everything when declined', async () => {
     const card = await stampNote();
     buttonIn(card, t('common.remove'))!.dispatch('click');
-    expect(ask).toHaveBeenCalledExactlyOnceWith(t('stamp.confirmRemoveAll', { n: 1 }));
+    expect(ask).toHaveBeenCalledExactlyOnceWith(t('stamp.confirmDiscard'));
     expect(cards()).toHaveLength(1);
     expect(linkNamed('a.txt.ots')).toBeDefined();
     ask.mockReturnValue(true);
@@ -124,7 +124,7 @@ describe('a receipt that was never downloaded is not destroyed without a questio
     const card = await stampPhoto();
     const strip = card.querySelector('[data-key="strip"]')!;
     check(strip, false);
-    expect(ask).toHaveBeenCalledExactlyOnceWith(t('stamp.confirmRemoveAll', { n: 1 }));
+    expect(ask).toHaveBeenCalledExactlyOnceWith(t('stamp.confirmDiscard'));
     expect(strip.checked).toBe(true);
     expect(stripMetadata).toHaveBeenCalledOnce();
     expect(linkNamed('.ots')).toBeDefined();
@@ -201,13 +201,22 @@ describe('focus while a receipt is created (WCAG 2.4.3)', () => {
   }
   const running = (): Promise<void> => vi.waitFor(() => expect(createButton()?.textContent ?? '').not.toBe(t('stamp.creating')));
 
-  it('waits on the result area and stays there for the receipt', async () => {
+  it('waits on the result area, then goes to the new receipt', async () => {
     await start();
     expect(doc.activeElement).toBe(resultArea());
     expect(resultArea().getAttribute('tabindex')).toBe('-1');
     finish({ proofs: [proof], calendars });
     await running();
-    expect(doc.activeElement).toBe(resultArea());
+    expect(doc.activeElement).toBe(linkNamed('a.txt.ots'));
+  });
+
+  it('goes to the first receipt of this run, not to one that was there before', async () => {
+    await stampNote('old.txt');
+    await add(text('b.txt'), text('c.txt'));
+    check(root.querySelector('#stamp-ack-all')!);
+    press(createButton()!);
+    await running();
+    expect(doc.activeElement).toBe(linkNamed('b.txt.ots'));
   });
 
   it('returns to the start button after an error', async () => {
@@ -239,6 +248,7 @@ describe('focus while a receipt is created (WCAG 2.4.3)', () => {
     finish({ proofs: [proof], calendars });
     await running();
     expect(doc.activeElement).not.toBe(resultArea());
+    expect(doc.activeElement).not.toBe(linkNamed('a.txt.ots'));
   });
 });
 

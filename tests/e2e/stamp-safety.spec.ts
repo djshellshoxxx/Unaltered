@@ -41,7 +41,7 @@ test('an unsaved receipt is asked about before Remove, reload and Settings chang
   expect(violations.list).toEqual([]);
 });
 
-test('keyboard focus waits at the result while a receipt is created, and a held Enter does nothing more', async ({ page, context }) => {
+test('keyboard focus waits at the result, then goes to the new receipt, and a held Enter does nothing more', async ({ page, context }) => {
   const chain = await installNetwork(context);
   let release!: () => void;
   const held = new Promise<void>((resolve) => { release = resolve; });
@@ -52,26 +52,56 @@ test('keyboard focus waits at the result while a receipt is created, and a held 
   await page.keyboard.down('Enter');
   const result = page.locator('#stamp .stamp-result');
   await expect(result).toBeFocused();
-  await page.keyboard.down('Enter'); // key repeat
-  await page.keyboard.up('Enter');
   await expect(page.getByRole('button', { name: 'Creating receipt…' })).toBeDisabled();
   release();
-  await expect(page.getByRole('link', { name: 'Download receipt (a.txt.ots)' })).toBeVisible();
-  await expect(result).toBeFocused();
+  const receipt = page.getByRole('link', { name: 'Download receipt (a.txt.ots)' });
+  await expect(receipt).toBeFocused();
+  await receipt.evaluate((link) => link.addEventListener('click', () => link.setAttribute('data-clicks', `${Number(link.getAttribute('data-clicks')) + 1}`)));
+  await page.keyboard.down('Enter'); // key repeat
+  await page.keyboard.up('Enter');
+  await page.keyboard.press('Enter');
+  await expect(receipt).toHaveAttribute('data-clicks', '1');
   expect(chain.digestPosts).toHaveLength(3);
 });
 
-test('keyboard focus returns to Create receipt after Cancel', async ({ page, context }) => {
+test('keyboard focus returns to Create receipt after Cancel, and a held Enter does not send again', async ({ page, context }) => {
   await installNetwork(context);
-  await context.route('https://*/digest', () => { /* never answered */ });
+  let posts = 0;
+  await context.route('https://*/digest', () => { posts++; /* never answered */ });
   await page.goto('/index.html#stamp');
   await addNote(page);
   const create = page.getByRole('button', { name: 'Create receipt' });
   await create.focus();
   await page.keyboard.press('Enter');
+  await expect.poll(() => posts).toBe(3);
   await page.getByRole('button', { name: 'Cancel', exact: true }).focus();
-  await page.keyboard.press('Enter');
+  await page.keyboard.down('Enter');
   await expect(create).toBeFocused();
+  await page.keyboard.down('Enter'); // key repeat
+  await page.keyboard.up('Enter');
+  await expect(create).toBeEnabled();
+  expect(posts).toBe(3);
+  await page.keyboard.press('Enter');
+  await expect.poll(() => posts).toBe(6);
+});
+
+test('a click on Create receipt does not make the page jump', async ({ page, context }) => {
+  await page.setViewportSize({ width: 360, height: 640 });
+  await installNetwork(context);
+  let release!: () => void;
+  const held = new Promise<void>((resolve) => { release = resolve; });
+  await context.route('https://*/digest', async (route) => { await held; await route.fallback(); });
+  await page.goto('/index.html#stamp');
+  await addNote(page);
+  await page.locator('#stamp .primary.big').evaluate((button) => button.scrollIntoView({ block: 'end' }));
+  const scrolled = (): Promise<number> => page.evaluate(() => Math.round(scrollY));
+  const before = await scrolled();
+  await page.getByRole('button', { name: 'Create receipt' }).click();
+  await expect(page.locator('#stamp .stamp-result')).toBeFocused();
+  expect(await scrolled()).toBe(before);
+  release();
+  await expect(page.getByRole('link', { name: 'Download receipt (a.txt.ots)' })).toBeFocused();
+  expect(await scrolled()).toBe(before);
 });
 
 test('keyboard focus moves to the Advanced heading after Restore defaults', async ({ page }) => {
