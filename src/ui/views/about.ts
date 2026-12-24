@@ -1,5 +1,5 @@
 // About / "How to check independently" (UI-3, UI-4, FR-8, section 3.1).
-import { announce, copyText, el, setChildren } from '../dom';
+import { copyText, el, flash, setChildren } from '../dom';
 import { t } from '../strings';
 
 export function localNodeInstructions(): HTMLElement {
@@ -16,9 +16,7 @@ export function localNodeInstructions(): HTMLElement {
     el('pre', { class: 'cmd', tabindex: 0, 'aria-label': t('about.l2.cmdAria') }, cmds),
     el('button', { type: 'button', class: 'button small', onclick: async (e: Event) => {
       const button = e.target as HTMLElement;
-      const outcome = t((await copyText(cmds)) ? 'common.copied' : 'common.copyFailed');
-      button.textContent = outcome;
-      announce(outcome); // a changed button label is not reliably spoken (WCAG 4.1.3)
+      flash(button, t((await copyText(cmds)) ? 'common.copied' : 'common.copyFailed'));
     } }, t('common.copy')),
     el('ol', {}, el('li', {}, t('about.l2.step1')), el('li', {}, t('about.l2.step2')), el('li', {}, t('about.l2.step3'))),
     el('p', { class: 'muted' }, t('about.l2.note')),

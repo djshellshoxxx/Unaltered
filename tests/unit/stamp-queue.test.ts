@@ -43,6 +43,8 @@ beforeEach(() => {
   doc.body.appendChild(root);
   view = mountStamp(root as never);
   vi.mocked(hashBlob).mockResolvedValue(result);
+  // The cleanup below removes cards that hold a receipt nobody downloaded, which now asks first.
+  vi.stubGlobal('confirm', () => true);
 });
 afterEach(async () => {
   for (const node of root.all()) Object.assign(node, { remove() { node.parentNode?.removeChild(node); } });
@@ -51,6 +53,7 @@ afterEach(async () => {
   await new Promise<void>((resolve) => setTimeout(resolve, 0));
   revokeAll();
   restore();
+  vi.unstubAllGlobals();
   setLang('en');
 });
 

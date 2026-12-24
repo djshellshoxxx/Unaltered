@@ -1,0 +1,84 @@
+import { expect, test, type Page } from '@playwright/test';
+import { cspViolations, installNetwork, watchViolations } from './helpers';
+
+async function addNote(page: Page): Promise<void> {
+  await page.setInputFiles('#stamp-file', { name: 'a.txt', mimeType: 'text/plain', buffer: Buffer.from('note') });
+  await page.getByLabel(/I understand and want to continue/).check();
+}
+
+test('an unsaved receipt is asked about before Remove, reload and Settings changes keep it', async ({ page, context }) => {
+  await installNetwork(context);
+  const violations = await watchViolations(page);
+  await page.goto('/index.html#stamp');
+  await addNote(page);
+  await page.getByRole('button', { name: 'Create receipt' }).click();
+  const receipt = page.getByRole('link', { name: 'Download receipt (a.txt.ots)' });
+  await expect(receipt).toBeVisible();
+
+  const questions: string[] = [];
+  page.on('dialog', (dialog) => { questions.push(dialog.type()); void dialog.dismiss(); });
+  await page.locator('.item .item-head').getByRole('button', { name: 'Remove', exact: true }).click();
+  await expect.poll(() => questions).toEqual(['confirm']);
+  await expect(receipt).toBeVisible();
+  await page.evaluate(() => location.reload());
+  await expect.poll(() => questions).toEqual(['confirm', 'beforeunload']);
+  await expect(receipt).toBeVisible();
+
+  // Settings changed after the card was drawn: the save row follows when Stamp is shown again.
+  const row = page.locator('.item .label-row');
+  for (const on of [true, false]) {
+    await page.locator('#nav-settings').click();
+    await page.getByLabel('Remember my receipts on this device').setChecked(on);
+    await page.locator('#nav-stamp').click();
+    await expect(row).toHaveCount(on ? 1 : 0);
+  }
+
+  await Promise.all([page.waitForEvent('download'), receipt.click()]);
+  await page.reload();
+  await expect(page.locator('.item')).toHaveCount(0);
+  expect(questions).toEqual(['confirm', 'beforeunload']);
+  expect(await cspViolations(page)).toEqual([]);
+  expect(violations.list).toEqual([]);
+});
+
+test('keyboard focus waits at the result while a receipt is created, and a held Enter does nothing more', async ({ page, context }) => {
+  const chain = await installNetwork(context);
+  let release!: () => void;
+  const held = new Promise<void>((resolve) => { release = resolve; });
+  await context.route('https://*/digest', async (route) => { await held; await route.fallback(); });
+  await page.goto('/index.html#stamp');
+  await addNote(page);
+  await page.getByRole('button', { name: 'Create receipt' }).focus();
+  await page.keyboard.down('Enter');
+  const result = page.locator('#stamp .stamp-result');
+  await expect(result).toBeFocused();
+  await page.keyboard.down('Enter'); // key repeat
+  await page.keyboard.up('Enter');
+  await expect(page.getByRole('button', { name: 'Creating receipt…' })).toBeDisabled();
+  release();
+  await expect(page.getByRole('link', { name: 'Download receipt (a.txt.ots)' })).toBeVisible();
+  await expect(result).toBeFocused();
+  expect(chain.digestPosts).toHaveLength(3);
+});
+
+test('keyboard focus returns to Create receipt after Cancel', async ({ page, context }) => {
+  await installNetwork(context);
+  await context.route('https://*/digest', () => { /* never answered */ });
+  await page.goto('/index.html#stamp');
+  await addNote(page);
+  const create = page.getByRole('button', { name: 'Create receipt' });
+  await create.focus();
+  await page.keyboard.press('Enter');
+  await page.getByRole('button', { name: 'Cancel', exact: true }).focus();
+  await page.keyboard.press('Enter');
+  await expect(create).toBeFocused();
+});
+
+test('keyboard focus moves to the Advanced heading after Restore defaults', async ({ page }) => {
+  await page.goto('/index.html#settings');
+  await page.locator('#min-cal').fill('1');
+  await page.locator('#min-cal').blur();
+  await page.getByRole('button', { name: 'Restore defaults' }).focus();
+  await page.keyboard.press('Enter');
+  await expect(page.getByRole('heading', { name: 'Advanced' })).toBeFocused();
+});

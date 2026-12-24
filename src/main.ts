@@ -127,6 +127,7 @@ function start(): void {
       else document.getElementById(`nav-${v}`)?.removeAttribute('aria-current');
     }
     if (view === 'settings' && focus) mountSettings(sections.settings, onLang);
+    if (view === 'stamp') stampView?.refreshSaveRows();
     document.title = home ? t('home.title') : `${t(`nav.${view}`)} · Unaltered`;
     if (focus) (home ? homeLink : sections[view].querySelector<HTMLElement>('h2'))?.focus();
   }
