@@ -1,8 +1,8 @@
 // Streaming SHA-256 over a Blob using @noble/hashes' incremental API (FR-1).
 // Shared by the Web Worker and the main-thread fallback so both paths are identical.
-import { sha256 } from '@noble/hashes/sha2.js';
 import { toHex } from '../bytes';
 import { UnalteredError } from '../errors';
+import { FileSha256 } from './file-sha256';
 
 export const CHUNK_SIZE = 4 * 1024 * 1024;
 export const CROSS_CHECK_MAX = 64 * 1024 * 1024;
@@ -123,7 +123,7 @@ export async function hashSource(src: ChunkSource, opts: StreamOptions = {}): Pr
   if (!Number.isSafeInteger(stallMs) || stallMs <= 0) {
     throw new UnalteredError('INPUT_INVALID', 'Invalid hashing stall timeout.');
   }
-  const h = sha256.create();
+  const h = new FileSha256();
   let done = 0;
   let stalls = 0;
   let abandonedDataReaders = 0;
