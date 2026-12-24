@@ -4,7 +4,7 @@
 import { sha256 } from '@noble/hashes/sha2.js';
 import { equalBytes, fromHex, reversed, toHex } from '../bytes';
 import { UnalteredError } from '../errors';
-import { netFetch, type NetPolicy } from '../net/fetch';
+import { netFetchRetry, type NetPolicy } from '../net/fetch';
 
 export interface BlockHeader {
   raw: Uint8Array;
@@ -44,7 +44,7 @@ export function esploraSource(baseUrl: string, net?: Partial<NetPolicy>): Header
   const base = baseUrl.replace(/\/+$/, '');
   const id = new URL(base).host;
   const text = async (path: string, signal?: AbortSignal): Promise<string> => {
-    const res = await netFetch(`${base}${path}`, { signal }, { maxBytes: 4096, ...net });
+    const res = await netFetchRetry(`${base}${path}`, { signal }, { maxBytes: 4096, ...net });
     if (res.status !== 200) throw new UnalteredError('NET_HTTP', `A block explorer answered with status ${res.status}.`);
     return new TextDecoder().decode(res.bytes).trim().toLowerCase();
   };

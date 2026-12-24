@@ -194,6 +194,14 @@ The browser sends no custom headers beyond `Accept` (a CORS-safelisted header) a
 The commitment submitted is `sha256(fileDigest || 16 random bytes)` (per-file nonce, `os.urandom(16)` in the reference client),
 or the root of a Merkle tree over several such values for batches. The calendar never sees the file digest.
 
+**Transient failures.** A submission that fails with a dropped connection or a 5xx answer is sent once more after 0.5 s
+(`netFetchRetry`). Repeating it is safe: the calendar receives the same blinded commitment and either answer is valid.
+Both attempts share the 15 s limit, so the longest wait is unchanged; a timeout is therefore final. Readable 4xx, blocked,
+oversized and malformed answers are never repeated, and cancelling also ends the pause. A browser reports an answer without
+CORS headers, a 4xx included, as a dropped connection, so that case may be sent twice. **Upgrades are not repeated**: a
+normal pending reply is unreadable in a browser and looks the same as an outage (ADR-014), and asking again later loses
+nothing.
+
 ## 2. Block explorers (Esplora API)
 
 `mempool.space` and `blockstream.info` expose the Esplora API: `GET /api/block-height/<h>` returns the block hash as text;
@@ -201,6 +209,8 @@ or the root of a Merkle tree over several such values for batches. The calendar 
 which is what OpenTimestamps commits to) and the time (bytes 68-72, little-endian) from the header itself, and rejects a header
 whose double-SHA-256 does not equal the hash the explorer claimed. The parser is tested against the real Bitcoin genesis block header
 (`tests/unit/ots-flow.test.ts`).
+
+Explorer lookups use the same single retry as submissions.
 
 ## 3. Live results
 

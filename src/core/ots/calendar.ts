@@ -4,7 +4,7 @@
 import { toHex } from '../bytes';
 import { UnalteredError, safeMessage } from '../errors';
 import { DEFAULT_CALENDARS, DEFAULT_MIN_CALENDARS } from '../net/allowlist';
-import { netFetch, type NetPolicy, type NetResponse } from '../net/fetch';
+import { netFetch, netFetchRetry, type NetPolicy, type NetResponse } from '../net/fetch';
 import { collectAttestations, mergeTree, mergeTrees, parseProof, parseTimestampBody, serializeProof, type Leaf } from './codec';
 import { probeLiveness, type CalendarLiveness } from './liveness';
 import { applyOp } from './ops';
@@ -161,7 +161,8 @@ export async function stampBatch(digests: Uint8Array[], cfg: StampConfig): Promi
   const results: CalendarResult[] = await Promise.all(
     [...distinct.values()].map(async (b): Promise<CalendarResult> => {
       try {
-        const res = await netFetch(`${b}/digest`, { method: 'POST', body: tip.msg, headers: ACCEPT, signal: cfg.signal }, cfg.net);
+        // Safe to repeat: the same blinded commitment again yields another equally valid promise from the same calendar.
+        const res = await netFetchRetry(`${b}/digest`, { method: 'POST', body: tip.msg, headers: ACCEPT, signal: cfg.signal }, cfg.net);
         if (res.status !== 200) throw new UnalteredError('NET_HTTP', `The server answered with status ${res.status}.`);
         const ts = parseTimestampBody(res.bytes, tip.msg);
         if (ts.attestations.length === 0 && ts.children.length === 0) throw new UnalteredError('PROOF_MALFORMED', 'The server sent an empty answer.');
@@ -231,6 +232,7 @@ export async function upgrade(ots: Uint8Array, cfg: StampConfig): Promise<Upgrad
       }
       try {
         const url = `${base}/timestamp/${toHex(msg)}`;
+        // Not repeated: in a browser every normal pending reply is a NET_FAILED (ADR-014), and nothing is lost by asking later.
         const res = await shared(cfg.session?.replies, url, () => netFetch(url, { headers: ACCEPT, signal: cfg.signal }, cfg.net));
         if (res.status === 404) {
           calendars.push({ url: base, ok: true, error: 'Not yet confirmed.' });
