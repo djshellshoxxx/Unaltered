@@ -99,7 +99,7 @@ describe('batch upgrade', () => {
   });
 
   it('keeps going past a damaged or unreadable receipt, and offers no ZIP for a single changed file', async () => {
-    const broken = { name: 'gone.ots', size: 10, arrayBuffer: async () => { throw new Error('/home/x/secret'); } };
+    const broken = { name: 'gone.ots', size: 10, arrayBuffer: async () => { throw new Error('/srv/x/secret'); } };
     choose(fileOf('bad.ots', Uint8Array.of(1, 2, 3)), broken, fileOf('good.ots', (await stamped(1))[0]!));
     await run();
     expect(statuses()).toEqual(['invalid', 'unreadable', 'added']);

@@ -189,7 +189,7 @@ describe('stripMetadata with a worker', () => {
 
 describe('unreadable files', () => {
   it('reports a typed, generic error instead of the browser message, for the header and for the whole file', async () => {
-    const failure = new DOMException('/home/someone/photo.jpg could not be read', 'NotReadableError');
+    const failure = new DOMException('/srv/private/photo.jpg could not be read', 'NotReadableError');
     const whole = blobOf(dirty);
     vi.spyOn(whole, 'arrayBuffer').mockRejectedValue(failure);
     const header = blobOf(dirty);
