@@ -3,7 +3,7 @@
 import { createHash } from 'node:crypto';
 import { constants } from 'node:fs';
 import { access, unlink } from 'node:fs/promises';
-import { basename, dirname, join, resolve } from 'node:path';
+import { dirname, resolve } from 'node:path';
 import { sha256 } from '@noble/hashes/sha2.js';
 import { equalBytes, groupHex, toHex } from '../core/bytes';
 import { isAbort, UnalteredError } from '../core/errors';
@@ -11,10 +11,9 @@ import { CROSS_CHECK_MAX } from '../core/hash/stream';
 import { calendarsOf, collectAttestations, createUpgradeSession, defaultStampConfig, parseProof, stampBatch, upgrade, type CalendarResult, type DetachedProof, type UpgradeResult } from '../core/ots';
 import { MAX_STAMP_FILES } from '../core/ots/calendar';
 import { detectKind, MAX_STRIP_BYTES, stripMetadata, type FileKind, type StripOutcome } from '../core/strip';
-import { upgradedName } from '../ui/download';
 import {
   assertAbsent, BATCH_SIZE, cliError, CONTROL_NAME, DUPLICATE_PATHS, HASH_MISMATCH, hashFile, NOT_WRITABLE, openRegular, readBounded,
-  readReceipt, readUnchanged, safeError, throwIfAborted, writeNew,
+  readReceipt, readUnchanged, safeError, throwIfAborted, upgradedPath, writeNew,
 } from './files';
 import { lineSafe, options, type CliIO } from './text';
 
@@ -183,7 +182,7 @@ export async function upgradeCommand(args: readonly string[], io: CliIO, signal?
   const parsed = options(args);
   if (!parsed || parsed.rest.length === 0) return null;
   const inputs = parsed.rest;
-  const outputs = inputs.map((p) => join(dirname(p), upgradedName(basename(p))));
+  const outputs = inputs.map(upgradedPath);
   checkPaths(inputs, outputs);
   const session = createUpgradeSession();
   const items: UpgradeItem[] = [];

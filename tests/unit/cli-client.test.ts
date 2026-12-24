@@ -6,11 +6,11 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { build } from 'esbuild';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { defaultReceipt } from '../../src/cli/files';
 import { run } from '../../src/cli/run';
 import { concat, fromHex, toHex } from '../../src/core/bytes';
 import { collectAttestations, parseProof, serializeProof } from '../../src/core/ots/codec';
 import type { TsNode } from '../../src/core/ots/types';
-import { upgradedName } from '../../src/ui/download';
 import { calendar, makeHeader, routerFetch } from '../helpers/chain';
 import { makeWav } from '../helpers/audio';
 import { makeJpeg, makePng } from '../helpers/images';
@@ -223,13 +223,27 @@ describe('cli upgrade', () => {
     expect(r.out).toContain('Bitcoin data added (not verified), claimed block 42');
     expect(r.out).toContain('Upgrading is not verification.');
     expect(readFileSync(input)).toEqual(Buffer.from(bytes));
-    const out = join(d, upgradedName('a.txt.ots'));
+    const out = join(d, 'a.txt.upgraded.ots');
     expect(collectAttestations(parseProof(readFileSync(out)).root).map((x) => x.attestation.kind)).toEqual(['bitcoin']);
 
     const again = await cli(['upgrade', '--json', out]);
     expect(again.code).toBe(0);
     expect(JSON.parse(again.out)).toMatchObject({ format: 'UNALTERED-UPGRADE/1', items: [{ result: 'BITCOIN_PRESENT', output: null, bitcoinHeights: [42] }] });
     expect(readdirSync(d)).toHaveLength(2);
+  });
+
+  it('keeps unusual names, so verify finds the upgraded receipt by itself', async () => {
+    network(confirm());
+    const d = tmp();
+    // A browser download would rename all of these; the first is no legal Windows name.
+    const names = [...(process.platform === 'win32' ? [] : ['meeting 10:30?.txt']), '.env', `${'n'.repeat(210)}.txt`];
+    for (const name of names) {
+      const file = put(d, name, 'abc');
+      expect((await cli(['upgrade', put(d, `${name}.ots`, pendingReceipt('abc'))])).code, name).toBe(0);
+      expect(await defaultReceipt(file), name).toEqual({ path: `${file}.ots`, newer: `${file}.upgraded.ots` });
+      rmSync(`${file}.ots`);
+      expect(await defaultReceipt(file), name).toEqual({ path: `${file}.upgraded.ots` });
+    }
   });
 
   it('asks once for a commitment shared by several receipts', async () => {

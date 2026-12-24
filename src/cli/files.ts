@@ -156,6 +156,9 @@ export async function readReceipt(path: string): Promise<Uint8Array> {
 
 const exists = (path: string): Promise<boolean> => lstat(path).then(() => true, () => false);
 
+/** Where `upgrade` writes. The name is kept as it is, unlike a browser download, so `defaultReceipt` finds it again. */
+export const upgradedPath = (receipt: string): string => `${receipt.replace(/\.ots$/i, '')}.upgraded.ots`;
+
 /**
  * The receipt used when none is named: `<file>.ots`, or `<file>.upgraded.ots` when only that exists, as in the browser's
  * batch pairing. With both, the plain one is used and `newer` names the other, because the names alone do not show that
@@ -163,7 +166,7 @@ const exists = (path: string): Promise<boolean> => lstat(path).then(() => true, 
  */
 export async function defaultReceipt(file: string): Promise<{ path: string; newer?: string }> {
   const plain = `${file}.ots`;
-  const upgraded = `${file}.upgraded.ots`;
+  const upgraded = upgradedPath(plain);
   if (!(await exists(upgraded))) return { path: plain };
   return (await exists(plain)) ? { path: plain, newer: upgraded } : { path: upgraded };
 }
