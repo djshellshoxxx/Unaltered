@@ -20,6 +20,12 @@
 .archival-page ol { padding-inline-start: 5mm; }
 .archival-page li { margin-bottom: 2mm; }
 .archival-controls, .archival-recovery { max-width: 100%; min-width: 0; }
+.archival-recovery [hidden] { display: none; }
+.archival-files { list-style: none; padding: 0; margin: .5rem 0; max-height: 18rem; overflow: auto; overflow-wrap: anywhere; }
+.archival-files:empty { display: none; }
+.archival-progress { display: block; width: 100%; max-width: 30rem; }
+/* Up to 64 per-symbol downloads must not push the certificate off the screen. */
+.archival-png-list { display: flex; flex-wrap: wrap; gap: .5rem; width: 100%; max-height: 12rem; overflow: auto; }
 .archival-controls fieldset { display: flex; flex-wrap: wrap; gap: .6rem; }
 /* WebKit sizes a plain file input at ~34 average characters plus its button (~340 px); cap it to the column. */
 .archival-import, .archival-controls input[type='file'], .archival-import input[type='file'], .archival-recovery input[type='file'] { max-width: 100%; min-width: 0; }
