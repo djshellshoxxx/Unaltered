@@ -40,8 +40,8 @@ independent human audit.
 - **Cleaning:** runs in a worker; every colour or rotation change it causes is reported; ordinary encoder output that was
   refused is accepted.
 - **QR recovery:** rejected sets are explained, and a refused addition no longer discards what was already recovered.
-- **Hashing:** about 2.5 times faster in Chromium (1 GiB in 7.4 s instead of 18.8 s on the development machine), still with
-  the library's own compression function.
+- **Hashing:** roughly twice as fast in Chromium (from about 47 to about 104 MiB/s in the worker on the development
+  machine), still with the library's own compression function.
 
 The receipt and QR formats did not change. Reports saved by 0.3.1 hold no block header, so for those the offline check needs
 the header from another source.
