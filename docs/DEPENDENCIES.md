@@ -184,6 +184,14 @@ Pin exact versions at M0-1 via `npm install --save-exact --save-dev <pkg>`; revi
 | 2026-11-19 | zxing-cpp, pillow | 3.1.1, 13.0.0: existing version and SHA-256 pins in `tests/archival/requirements.txt` | consolidation review | The previously committed decoder requirements are now installed by QR qualification. A Python 3.12 Linux installation verified the pinned wheel hashes and the decoder probe reported zxing-cpp 3.1.1. | Test-only, never shipped. CI uses `--require-hashes --only-binary :all: --no-deps`, probes the decoder and PDF rasterizer before running, and retains the independent-decoder reports. This is installation and integration verification, not an audit of the third-party wheels. |
 | 2026-11-19 | eslint, vitest | 10.14.0, 5.1.0 | consolidation review | Dependabot PRs #93 and #94; package and lockfile changes retained by merge. Both individual heads had successful native and browser CI before integration. | Development dependencies only. Combined-head verification is recorded in the November 19 handoff; source-branch CI alone does not qualify the combined tree. |
 
+## Dependabot consolidation — 2026-12-24
+
+| Date | Package | Version | Reviewer | Diff reviewed against | Notes |
+|---|---|---|---|---|---|
+| 2026-12-24 | @axe-core/playwright, @types/node, fast-check, typescript-eslint, vitest (dev-only direct pins) | 4.14.1, 26.6.11, 4.11.0, 8.74.0, 5.1.2 | consolidation session, then a separate AI-assisted review | Lockfile entries of Dependabot PRs #106 to #110, combined without a fresh resolve. `vitest` also moves its `vite`, `rolldown` 1.3.4 and `@oxc-project/types` 0.160.0 chain | Dev only, not shipped. `npm audit signatures`: 141 packages verified, 59 with attestations. `libc` fields were checked against npm metadata. No code review of the packages is claimed |
+| 2026-12-24 | cross-spawn, minimatch (transitive, dev-only) | 7.1.2, 11.0.13 | same | npm registry metadata; both were more than 7 days old | Clears one critical and one low `npm audit` finding. Full audit after the change: 0. Runtime audit: 0 before and after |
+| 2026-12-24 | actions/setup-node; openai/codex-action | v7.2.0 `8fccf151…c5ce`; `7c536bb5…7114` | same | The commit and version stated in Dependabot PRs #111 and #112 | CI only. The upstream tags could not be resolved from this session, so the pins rest on Dependabot's statement. The codex action is used only by the paid automation workflow |
+
 ## Fuzz-runner Git prerequisite — 2026-11-05
 
 The development fuzz runner invokes Git by an absolute system path: `/usr/bin/git` or

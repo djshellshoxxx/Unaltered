@@ -48,6 +48,9 @@ describe('stored ZIP writer', () => {
   it('refuses empty archives and names that collide on a case-insensitive file system', () => {
     expect(() => createStoredZip([])).toThrow();
     expect(() => createStoredZip([{ name: 'A.ots', data: bytes(1) }, { name: 'a.ots', data: bytes(2) }])).toThrow(/unique/);
+    // Both unpaired surrogates are stored as the same replacement character.
+    expect(() => createStoredZip([{ name: '\ud800.ots', data: bytes(1) }, { name: '\ud801.ots', data: bytes(2) }])).toThrow(/unique/);
+    expect(uniqueNames(['\ud800.ots', '\ud801.ots'], '.ots')).toEqual(['\ud800.ots', '\ud801 (2).ots']);
   });
 });
 

@@ -15,6 +15,12 @@ export const MAX_ZIP_BYTES = 512 * 1024 * 1024;
 const DOS_DATE_1980 = 0x0021;
 const UTF8_NAMES = 0x0800;
 
+/**
+ * What two names must differ in. Windows and macOS extract case-insensitively, and UTF-8 encoding turns every unpaired
+ * surrogate into the same replacement character, so names equal in either way would overwrite each other.
+ */
+const nameId = (name: string): string => new TextDecoder().decode(new TextEncoder().encode(name)).normalize('NFC').toLowerCase();
+
 export function createStoredZip(entries: readonly ZipEntry[]): Uint8Array {
   if (entries.length === 0 || entries.length > MAX_ZIP_ENTRIES) throw new Error('A ZIP needs between 1 and 1000 files');
   if (entries.reduce((sum, e) => sum + e.data.length, 0) > MAX_ZIP_BYTES) throw new Error('The files are too large for one ZIP');
@@ -25,8 +31,7 @@ export function createStoredZip(entries: readonly ZipEntry[]): Uint8Array {
   let offset = 0;
   for (const { name, data } of entries) {
     if (name === '' || name === '.' || name === '..' || /[\\/\0]/.test(name)) throw new Error('A ZIP entry name is not a plain file name');
-    // Windows and macOS extract case-insensitively, so names that differ only in case would overwrite each other.
-    const id = name.normalize('NFC').toLowerCase();
+    const id = nameId(name);
     if (seen.has(id)) throw new Error('ZIP entry names must be unique');
     seen.add(id);
     const encoded = encoder.encode(name);
@@ -77,7 +82,7 @@ export function createStoredZip(entries: readonly ZipEntry[]): Uint8Array {
  * suffix: `a.jpg.ots`, `a.jpg (2).ots`. Comparison ignores case for case-insensitive file systems.
  */
 export function uniqueNames(names: readonly string[], suffix = ''): string[] {
-  const id = (n: string): string => n.normalize('NFC').toLowerCase();
+  const id = nameId;
   const taken = new Set(names.map(id));
   const used = new Set<string>();
   return names.map((name) => {

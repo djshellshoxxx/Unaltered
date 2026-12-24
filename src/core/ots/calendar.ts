@@ -31,7 +31,8 @@ export interface StampConfig {
 /**
  * Transport shared by one run over several receipts. Files stamped together commit to one Merkle tip, so without this
  * each receipt would repeat the same calendar requests. Replies are still parsed and checked per receipt. A failed or
- * pending reply is shared too: start a new session to ask again.
+ * pending reply is shared too: start a new session to ask again. Use one abort signal and one network policy per
+ * session, because a shared request runs under those of the receipt that started it.
  */
 export interface UpgradeSession {
   readonly replies: Map<string, Promise<NetResponse>>;
@@ -45,6 +46,8 @@ function shared<T>(cache: Map<string, Promise<T>> | undefined, key: string, star
   if (known) return known;
   const started = start();
   cache?.set(key, started);
+  // A cancelled request says nothing about the calendar, so it must not answer for later receipts.
+  if (cache) started.catch((e: unknown) => { if (e instanceof UnalteredError && e.code === 'ABORTED' && cache.get(key) === started) cache.delete(key); });
   return started;
 }
 
