@@ -15,7 +15,7 @@ export type StripOutcome =
       output: Blob;
       removed: string[];
       orientation?: number;
-      /** An embedded ICC profile was dropped, so colours can shift for pictures that are not sRGB. */
+      /** An ICC profile, or PNG colour space chunks other than sRGB's, were dropped, so colours can shift. */
       colorProfileRemoved?: boolean;
     }
   | { kind: 'unsupported'; reason: string } // caller MUST warn the user

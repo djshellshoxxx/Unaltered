@@ -101,6 +101,27 @@ describe('inspection only reports', () => {
     expect(cleanPng(base)).not.toHaveProperty('orientation');
   });
 
+  it('reports a rotation from any of several blocks: which one a viewer applies is not defined', () => {
+    const base = makePng();
+    const turned = tiff({ main: [[0x0112, 6]] });
+    const upright = tiff({ main: [[0x0112, 1]] });
+    const silent = tiff({ main: [[0x010f]] });
+    for (const [first, second, expected] of [
+      [turned, upright, 6], [upright, turned, 6], [turned, silent, 6], [silent, turned, 6], [turned, tiff({ main: [[0x0112, 3]] }), 6],
+      [upright, silent, 1], [silent, upright, 1], [silent, silent, undefined],
+    ] as const) {
+      const jpeg = cleanJpeg(afterSoi(JPEG_RESTART, ...[first, second].map((b) => segment(0xe1, concat(new TextEncoder().encode('Exif\0\0'), b)))));
+      const together = cleanPng(concat(base.subarray(0, 33), chunk('eXIf', first), chunk('eXIf', second), base.subarray(33)));
+      const apart = cleanPng(concat(base.subarray(0, 33), chunk('eXIf', first), base.subarray(33, -12), chunk('eXIf', second), base.subarray(-12)));
+      for (const r of [jpeg, together, apart]) expect(r.kind === 'cleaned' && r.orientation).toBe(expected);
+    }
+  });
+
+  it('JPEG: recognises a block whose sixth header byte is not zero, as Chromium does', () => {
+    const r = cleanJpeg(afterSoi(JPEG_RESTART, segment(0xe1, concat(Uint8Array.of(0x45, 0x78, 0x69, 0x66, 0, 0xff), tiff({ main: [[0x0112, 6]] })))));
+    expect(r).toMatchObject({ kind: 'cleaned', orientation: 6, removed: ['Camera data (EXIF)'] });
+  });
+
   it('property: no EXIF content throws, leaks into a label, or changes the cleaned picture', () => {
     const bytes = fc.oneof(
       fc.uint8Array({ maxLength: 200 }),

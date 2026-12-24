@@ -1,6 +1,6 @@
 // JPEG allowlist rewriter (SPEC 8.1). Re-emits only known-safe structure; drops everything else.
 import { concatParts } from '../bytes';
-import { inspectExif } from './exif';
+import { inspectExif, mergeOrientation } from './exif';
 
 export type JpegResult =
   | { kind: 'cleaned'; output: Uint8Array; removed: string[]; orientation?: number; colorProfileRemoved?: boolean }
@@ -121,9 +121,9 @@ export function cleanJpeg(input: Uint8Array): JpegResult {
         if (adobeAt >= 0 || payload.length > 12) note('Other application data (APP14)');
         if (adobeAt < 0) adobeAt = out.push(hdr) - 1;
         else out[adobeAt] = hdr;
-      } else if (marker === 0xe1 && ascii(payload, 0, 'Exif\0\0')) {
-        const info = inspectExif(payload.subarray(6));
-        if (info.orientation !== undefined) orientation = info.orientation;
+      } else if (marker === 0xe1 && ascii(payload, 0, 'Exif\0')) {
+        const info = inspectExif(payload.subarray(6)); // the sixth byte is padding, which Chromium does not check
+        orientation = mergeOrientation(orientation, info.orientation);
         note('Camera data (EXIF)');
         info.kinds.forEach(note);
       } else if (marker === 0xe1 && ascii(payload, 0, 'http://ns.adobe.com/xap/1.0/\0')) {

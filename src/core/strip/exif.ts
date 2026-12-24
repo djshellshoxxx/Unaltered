@@ -26,6 +26,13 @@ interface Directory {
   next: number;
 }
 
+/**
+ * The orientation to report once another block says `next`. A file should hold one block, and which of several a viewer
+ * applies is not defined, so a rotation counts wherever it is: a needless warning is better than a missing one.
+ */
+export const mergeOrientation = (seen: number | undefined, next: number | undefined): number | undefined =>
+  seen === undefined || seen === 1 ? next ?? seen : seen;
+
 /** `tiff` starts at the byte order mark: after "Exif\0\0" in JPEG, at the first byte of a PNG eXIf chunk. */
 export function inspectExif(tiff: Uint8Array): ExifInfo {
   const n = tiff.length;

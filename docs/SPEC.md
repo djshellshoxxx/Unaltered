@@ -267,18 +267,19 @@ At no step does the file, its name, or its metadata cross the network.
 
 **Where it runs:** in a Web Worker, which Cancel terminates (ADR-016). If no worker can answer, the page's own thread (and Node) runs the same code. The page accepts a worker answer only if it is exactly one of the three outcomes; anything else counts as no answer.
 
-**Report:** fixed labels for what was removed, never values. For EXIF the kinds of identifying data are named (`EXIF_KINDS`: GPS location, camera make or model, serial number, date and time, software name, embedded thumbnail). That inspection is read-only and never affects the outcome or the output. `colorProfileRemoved` is set when an ICC profile was dropped, because colours can then shift.
+**Report:** fixed labels for what was removed, never values. For EXIF the kinds of identifying data are named (`EXIF_KINDS`: GPS location, camera make or model, serial number, date and time, software name, embedded thumbnail). That inspection is read-only and never affects the outcome or the output. `colorProfileRemoved` is set when an ICC profile, or PNG colour space data that is not sRGB's (8.2), was dropped, because colours can then shift.
 
 ### 8.1 JPEG
 Keep: SOI, DQT, DHT, SOF0-SOF15 (excluding DHT/JPG/DAC marker codes), DRI, SOS and its entropy-coded data, RSTn, EOI, APP0 only if it is a valid JFIF header, APP14 "Adobe" (needed for correct colour transform; the last one before the first scan, reduced to its 12 defined bytes).
 Drop: APP1 (EXIF, XMP, including embedded thumbnails and MakerNotes), APP2 (ICC and MPF: **default drop**, see open question Q3), APP3-APP13 (including Photoshop IRB/IPTC in APP13), APP15, COM, and **any bytes after EOI** (can hide appended data or secondary images).
 Fill bytes (0xFF) before any marker, including restart markers, are dropped. Every scan needs a DQT before it, except in lossless files (SOF3), which have none.
 Self-check: re-parse output and assert only allowlisted markers remain.
-Orientation: removing EXIF Orientation can change how the image displays. If the original has Orientation other than 1, the UI MUST warn and offer to proceed. A lossy re-encode path is a possible later option, not v0.1. **[Q4]**
+Orientation: removing EXIF Orientation can change how the image displays. If the original has Orientation other than 1, the UI MUST warn and offer to proceed. If a file holds several EXIF blocks, one with an Orientation other than 1 is enough. A lossy re-encode path is a possible later option, not v0.1. **[Q4]**
 
 ### 8.2 PNG
 Keep: signature, IHDR, PLTE, tRNS, IDAT, IEND, and sRGB (rendering intent).
-Drop: all other chunks (including eXIf, tEXt, zTXt, iTXt, tIME, iCCP, pHYs, bKGD, gAMA, cHRM and any private chunk) and any bytes after IEND.
+Drop: all other chunks (including eXIf, tEXt, zTXt, iTXt, tIME, iCCP, cICP, pHYs, bKGD, gAMA, cHRM and any private chunk) and any bytes after IEND.
+Colours: dropping these also sets `colorProfileRemoved`: cICP, unless it describes sRGB; and, without an sRGB chunk, cHRM or a gAMA other than 1/2.2.
 Verify every chunk CRC. Animated PNG (acTL/fcTL/fdAT) → `unsupported`.
 Orientation: browsers also rotate PNGs by `eXIf`, so the rule and warning of 8.1 apply.
 

@@ -153,6 +153,32 @@ describe('PNG picture data', () => {
   it('does not flag a colour profile that was not there', () => {
     expect(cleaned(cleanPng(png(8, 2, 3).file))).not.toHaveProperty('colorProfileRemoved');
   });
+
+  it('flags every dropped chunk that can change the colours, under one label', () => {
+    const gamma = (n: number): Uint8Array => chunk('gAMA', be32(n));
+    const primaries = (...n: number[]): Uint8Array => chunk('cHRM', concat(...n.map(be32)));
+    const srgbPrimaries = primaries(31270, 32900, 64000, 33000, 30000, 60000, 15000, 6000);
+    const p3Primaries = primaries(31270, 32900, 68000, 32000, 26500, 69000, 15000, 6000);
+    const cicp = (...n: number[]): Uint8Array => chunk('cICP', Uint8Array.from(n));
+    const srgb = chunk('sRGB', Uint8Array.of(0));
+    for (const [label, chunks, flagged] of [
+      ['Display P3', [cicp(12, 13, 0, 1)], true],
+      ['HDR (PQ)', [cicp(9, 16, 0, 1)], true],
+      ['cICP outranks the sRGB chunk that is kept', [srgb, cicp(12, 13, 0, 1)], true],
+      ['wide-gamut primaries', [gamma(45455), p3Primaries], true],
+      ['sRGB primaries still replace the sRGB curve by a plain gamma', [gamma(45455), srgbPrimaries], true],
+      ['primaries alone, which not every viewer ignores', [p3Primaries], true],
+      ['linear light', [gamma(100000)], true],
+      ['cICP that says sRGB', [cicp(1, 13, 0, 1)], false],
+      ['the gamma every viewer assumes anyway', [gamma(45455)], false],
+      ['the same gamma, rounded down', [gamma(45454)], false],
+      ['gamma and primaries that a kept sRGB chunk outranks', [gamma(100000), p3Primaries, srgb], false],
+    ] as const) {
+      const r = cleaned(cleanPng(png(8, 2, 3, [...chunks]).file));
+      expect(r.removed, label).toEqual(['Colour space information']);
+      expect(r.colorProfileRemoved, label).toBe(flagged ? true : undefined);
+    }
+  });
 });
 
 describe('WAV whose last chunk has an odd length and no pad byte', () => {
