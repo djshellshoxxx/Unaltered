@@ -206,7 +206,7 @@ LINUX / MACOS
   incomplete copies, not deliberate changes.
 
 COMMAND LINE (needs Node.js 22 or newer)
-  Windows: unaltered.cmd <command>     Linux and macOS: ./unaltered <command>  (or: sh unaltered <command>)
+  Windows: .\\unaltered.cmd <command>   Linux and macOS: ./unaltered <command>  (or: sh unaltered <command>)
     hash <file>...                 print SHA-256 fingerprints
     stamp <file>...                create .ots receipts
     upgrade <receipt.ots>...       complete pending receipts
@@ -216,7 +216,7 @@ COMMAND LINE (needs Node.js 22 or newer)
   Stamping sends only blinded fingerprints to the listed calendars, never the file. A pending receipt is not proof.
   The package runs offline for hash, clean, inspect and verify-offline; stamp, upgrade and verify need the internet.
 
-OFFLINE HEADER COMPARISON (all systems; on Windows write unaltered.cmd instead of ./unaltered)
+OFFLINE HEADER COMPARISON (all systems; on Windows write .\\unaltered.cmd instead of ./unaltered)
   ./unaltered verify-offline <file> <receipt.ots> <height> <block-hash> <header.hex>
   Add --json before the file name for machine-readable output.
   Supply a trusted height-to-hash mapping and an 80-byte Bitcoin header encoded as 160 hex characters in header.hex.

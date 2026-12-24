@@ -57,7 +57,7 @@ npm run build        # dist/: single-file offline HTML, multi-file site, CLI, Wi
 
 ## Command line
 
-Needs Node.js 22 or newer. In a package, run `unaltered.cmd <command>` on Windows or `./unaltered <command>` on Linux and macOS.
+Needs Node.js 22 or newer. In a package, run `.\unaltered.cmd <command>` on Windows or `./unaltered <command>` on Linux and macOS.
 
 ```
 unaltered hash <file>...                   # SHA-256 fingerprints
