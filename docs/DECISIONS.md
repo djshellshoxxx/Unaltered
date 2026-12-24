@@ -243,3 +243,20 @@ than `@noble/hashes` in a 512 MiB measurement on the development machine) and, u
 
 **Consequences.** (+) Stamping and upgrading work without a browser. (-) A second place that sends commitments to
 calendars; operators and the network path see the machine's IP address and timing, as with the web app.
+
+---
+
+## ADR-017: Offline header check in the browser
+**Status:** Accepted for agent review on 2026-12-24.
+
+**Context.** The core and CLI can compare a receipt with a user-supplied block header
+([OFFLINE_VERIFICATION.md](OFFLINE_VERIFICATION.md)), but users of the web app and the single-file HTML could not.
+
+**Decision.** The Verify view has a collapsed "Check offline with a saved block header" section. It takes the file, the
+receipt and either a saved verification report or a typed height, block hash and 80-byte header, and calls
+`verifyWithTrustedHeader`. It makes no request. A match is titled "Matches the header you supplied", never "Verified",
+has its own icon and states that chain membership and height come from the user's source, that Bitcoin consensus was not
+checked, and that a report received with the receipt from an untrusted party adds no assurance.
+
+**Consequences.** (+) An offline comparison without installing the CLI. (-) Its value is only that of the header's
+source; the online explorer quorum (ADR-006) is unchanged and remains the only path to `VERIFIED`.

@@ -228,6 +228,8 @@ export function mountBatch(owner: HTMLElement): BatchView {
       output.focus();
     }
     show(run);
+    // One set of explorer sources per run: receipts that share a block ask each explorer for it once.
+    const cfg = verifyConfigFromSettings(abort.signal);
     try {
       await verifyBatch(pairs, async (pair) => {
         stopIfCancelled();
@@ -260,7 +262,7 @@ export function mountBatch(owner: HTMLElement): BatchView {
           stopIfCancelled();
           run.current.progress = null;
           renderStep(run);
-          return await verify(hashed.digest, proof, verifyConfigFromSettings(abort.signal));
+          return await verify(hashed.digest, proof, cfg);
         } catch (error) {
           // Only fixed text reaches the screen and the report (SR-8).
           throw new Error(safeMessage(error), { cause: error });

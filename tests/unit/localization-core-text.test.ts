@@ -31,7 +31,7 @@ const EXEMPT: Record<string, string> = {
 // 'Something went wrong.' is safeMessage()'s plain return value, which the scan does not collect; it has its own entry.
 
 const HOLE = '7';
-const CALLS = new Set(['UnalteredError', 'rej', 'uns', 'note', 'malformed', 'report', 'fail', 'push']);
+const CALLS = new Set(['UnalteredError', 'rej', 'uns', 'note', 'malformed', 'report', 'fail', 'refuse', 'push']);
 const KEYS = new Set(['reason', 'detail', 'error']);
 
 function sources(dir: string): string[] {

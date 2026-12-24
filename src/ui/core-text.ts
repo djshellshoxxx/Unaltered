@@ -46,6 +46,9 @@ export const CORE_ES: Readonly<Record<string, string>> = {
   // Trusted header
   'qfaiin': 'La evidencia de cabecera de confianza no es válida.', // Invalid trusted header evidence.
   'hermxy': 'La cabecera aportada no coincide con el hash de bloque esperado.', // The supplied header does not match its expected block hash.
+  '16s4tin': 'Esto no es un informe de verificación de Unaltered válido.', // This is not a valid Unaltered verification report.
+  'kt2gzg': 'Este informe no recoge un resultado confirmado en Bitcoin.', // This report does not record a confirmed Bitcoin result.
+  '90axql': 'Este informe no incluye la cabecera del bloque. Verifica el recibo en línea otra vez para guardar un informe nuevo.', // This report does not include the block header. Verify the receipt online again to save a new report.
   's9rnlu': 'El archivo no coincide con el recibo.', // The file differs from the receipt.
   '101b97c': 'El recibo no tiene atestación de Bitcoin. Pendiente todavía no es prueba.', // The receipt has no Bitcoin attestation. Pending is not proof yet.
   '590434': 'Demasiadas atestaciones de Bitcoin distintas.', // Too many distinct Bitcoin attestations.

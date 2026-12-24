@@ -1,31 +1,23 @@
 import { sha256 } from '@noble/hashes/sha2.js';
-// Verify view (FR-7, FR-8, FR-11) and receipt upgrade (FR-6).
+// Verify view (FR-7, FR-8, FR-11); receipt upgrade (FR-6) and the offline header check are mounted from their own modules.
 import { archivalCertificateControls, type ArchivalCertificateView } from '../archival-certificate';
 import { fromHex, groupHex, toHex } from '../../core/bytes';
 import { createEvidenceZip } from '../../core/reports/evidence-zip';
 import { isAbort, safeMessage } from '../../core/errors';
 import { hashBlob } from '../../core/hash/hasher';
 import { awaitAbortable } from '../../core/hash/stream';
-import { upgrade, type UpgradeResult } from '../../core/ots/calendar';
-import { parseProof } from '../../core/ots/codec';
-import type { CalendarLiveness } from '../../core/ots/liveness';
 import { verify, type VerifyReport } from '../../core/ots/verify';
 import { announce, dropZone, el, formatBytes, setChildren } from '../dom';
-import { downloadLink, revokeAll, revokeOwner, upgradedName } from '../download';
-import { stampConfigFromSettings, verifyConfigFromSettings } from '../state';
+import { revokeAll, revokeOwner } from '../download';
+import { verifyConfigFromSettings } from '../state';
 import { coreText } from '../core-text';
-import { t, type StringKey } from '../strings';
-import { referenceUpgradeInstructions } from './about';
+import { t } from '../strings';
+import { createOfflinePanel } from './offline-header';
+import { createUpgradePanel } from './upgrade';
 import { mountBatch } from './verify-batch';
 import { checkReceiptSize, renderReport, reportTitleKey } from './verify-result';
 
 export { renderReport };
-
-const LIVENESS: Record<CalendarLiveness, StringKey> = {
-  reachable: 'upgrade.liveness.reachable',
-  unreachable: 'upgrade.liveness.unreachable',
-  unknown: 'upgrade.liveness.unknown',
-};
 
 const HEX64 = /^[0-9a-f]{64}$/;
 
@@ -37,12 +29,10 @@ export interface VerifyView {
 
 // What an output area shows, kept as data so a language switch can render it again without repeating the work.
 type Shown =
-  | { kind: 'working' }
   | { kind: 'hashing'; progress: number }
   | { kind: 'sources' }
   | { kind: 'evidence-limit' }
   | { kind: 'report'; report: VerifyReport; hex: string; fromLink: boolean; certificate: ArchivalCertificateView }
-  | { kind: 'upgraded'; result: UpgradeResult; fileName: string }
   | { kind: 'error'; message: string }
   | null;
 
@@ -59,12 +49,9 @@ export function mountVerify(root: HTMLElement): VerifyView {
   const inputs = el('div', { class: 'inputs' });
   const actions = el('div', { class: 'actions' });
   const out = el('div', { class: 'verify-result', 'aria-live': 'polite' });
-  const upOut = el('div', { class: 'upgrade-result', 'aria-live': 'polite' });
-  let upFile: File | null = null;
-  let upGeneration = 0;
-  let upAbort: AbortController | null = null;
+  const upgradePanel = createUpgradePanel();
+  const offlinePanel = createOfflinePanel(root);
   let shown: Shown = null;
-  let upShown: Shown = null;
   // The last file digest, so "Try again" repeats only the network step and never re-reads a large file.
   let hashed: { file: File; digest: Uint8Array; hex: string } | null = null;
   const batch = mountBatch(root);
@@ -77,14 +64,6 @@ export function mountVerify(root: HTMLElement): VerifyView {
     shown = next;
     setChildren(out, render(next));
   }
-
-  function showUpgrade(next: Shown): void {
-    if (next !== upShown) revokeOwner(upOut);
-    upShown = next;
-    setChildren(upOut, ...renderUpgradeOutput(next));
-  }
-  const upInputs = el('div', { class: 'inputs' });
-  const upActions = el('div', { class: 'actions' });
 
   // Supersedes any running verification: its result is discarded, so its hash worker and requests are stopped too.
   function resetVerification(): void {
@@ -243,58 +222,8 @@ export function mountVerify(root: HTMLElement): VerifyView {
     answer?.focus();
   }
 
-  function resetUpgrade(): void {
-    upGeneration++;
-    upAbort?.abort();
-    upAbort = null;
-    showUpgrade(null);
-  }
-
-  function renderUpgrade(): void {
-    const hadActionFocus = upActions.contains(document.activeElement);
-    setChildren(
-      upInputs,
-      dropZone({ id: 'upgrade-receipt', label: t('upgrade.drop'), hint: t('verify.dropReceiptHint'), help: t('help.upgradeReceipt'), accept: '.ots', onFiles: (f) => { resetUpgrade(); upFile = f[0] ?? null; renderUpgrade(); } }),
-      upFile ? el('p', { class: 'picked' }, `${upFile.name} · ${formatBytes(upFile.size)}`) : null,
-    );
-    setChildren(upActions,
-      el('button', { id: 'upgrade-run', type: 'button', class: 'button primary', disabled: !upFile || upAbort !== null, onclick: () => void runUpgrade() }, t('upgrade.run')),
-      upAbort ? el('button', { id: 'upgrade-cancel', type: 'button', class: 'button', onclick: () => { resetUpgrade(); renderUpgrade(); } }, t('common.cancel')) : null,
-    );
-    if (hadActionFocus) upActions.querySelector<HTMLElement>(upAbort ? '#upgrade-cancel' : '#upgrade-run')?.focus();
-  }
-
-  async function runUpgrade(): Promise<void> {
-    if (!upFile || upAbort) return;
-    const f = upFile;
-    const controller = new AbortController();
-    upAbort = controller;
-    const operation = ++upGeneration;
-    const current = (): boolean => operation === upGeneration && !controller.signal.aborted && upOut.isConnected;
-    showUpgrade({ kind: 'working' });
-    renderUpgrade();
-    try {
-      checkReceiptSize(f);
-      const bytes = new Uint8Array(await f.arrayBuffer());
-      if (!current()) return;
-      parseProof(bytes);
-      // ADR-014: an unreadable pending lookup is followed by one fixed public canary per calendar (no user data).
-      const result = await upgrade(bytes, { ...stampConfigFromSettings(), signal: controller.signal, liveness: true });
-      if (!current()) return;
-      showUpgrade({ kind: 'upgraded', result, fileName: f.name });
-    } catch (e) {
-      if (current()) showUpgrade(isAbort(e) ? null : { kind: 'error', message: safeMessage(e) });
-    } finally {
-      if (current()) {
-        upAbort = null;
-        renderUpgrade();
-      }
-    }
-  }
-
   function render(next: Shown): Node | null {
     if (!next) return null;
-    if (next.kind === 'working') return el('p', { role: 'status' }, t('verify.working'));
     if (next.kind === 'evidence-limit') return el('p', { class: 'error', role: 'alert' }, t('evidence.limit'));
     if (next.kind === 'hashing') return el('label', { class: 'progress-label' }, t('verify.hashing'), el('progress', { max: 1, value: next.progress }));
     if (next.kind === 'sources') return el('p', { role: 'status' }, t('verify.sources'));
@@ -310,38 +239,6 @@ export function mountVerify(root: HTMLElement): VerifyView {
     return null;
   }
 
-  function renderUpgradeOutput(next: Shown): (Node | null)[] {
-    if (!next || next.kind !== 'upgraded') return [render(next)];
-    const r = next.result;
-    const kids: (Node | null)[] = [];
-    const name = upgradedName(next.fileName);
-    const download = (): Node[] => [downloadLink(t('upgrade.download', { name }), name, r.ots, 'application/octet-stream', undefined, { owner: upOut, key: 'receipt' }), el('p', { class: 'muted' }, t('upgrade.newFile'))];
-    if (r.status === 'bitcoin-confirmed') {
-      kids.push(el('p', { class: 'notice warn', role: 'status' }, r.changed ? t('upgrade.confirmed') : t('upgrade.alreadyConfirmed')));
-    } else {
-      kids.push(el('p', { class: 'notice pending', role: 'status' }, t('upgrade.stillPending')));
-    }
-    if (r.status !== 'bitcoin-confirmed' && r.calendars.some((c) => c.unreadable)) {
-      kids.push(el('p', { class: 'notice pending' }, t('upgrade.unreadable')), livenessReport(r), referenceUpgradeInstructions());
-    }
-    if (r.changed) kids.push(...download());
-    if (r.unknownCalendars.length > 0) kids.push(el('p', { class: 'warn' }, t('upgrade.unknownCalendar', { hosts: r.unknownCalendars.join(', ') })));
-    const failed = r.calendars.filter((c) => !c.ok);
-    if (failed.length > 0) kids.push(el('ul', { class: 'calendars' }, ...failed.map((c) => el('li', {}, `✖ ${new URL(c.url).host} – ${c.error ?? ''}`))));
-    return kids;
-  }
-
-  /** Per-calendar canary hints (ADR-014). Not notices: they describe the calendar, never this receipt. */
-  function livenessReport(r: UpgradeResult): Node | null {
-    const byUrl = new Map<string, CalendarLiveness>();
-    for (const c of r.calendars) if (c.unreadable === true && c.liveness && !byUrl.has(c.url)) byUrl.set(c.url, c.liveness);
-    if (byUrl.size === 0) return null;
-    return el('div', { class: 'upgrade-liveness' },
-      el('p', {}, t('upgrade.liveness.intro')),
-      // Calendar replies settle in any order; list hosts alphabetically so the report is stable.
-      el('ul', {}, ...[...byUrl].sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)).map(([url, state]) => el('li', { 'data-liveness': state }, t(LIVENESS[state], { host: new URL(url).host })))));
-  }
-
   function renderFrame(): void {
     setChildren(
       root,
@@ -350,21 +247,17 @@ export function mountVerify(root: HTMLElement): VerifyView {
       inputs,
       actions,
       out,
+      offlinePanel.root,
       el('hr'),
       batch.root,
       el('hr'),
-      el('h3', {}, t('upgrade.title')),
-      el('p', {}, t('upgrade.intro')),
-      upInputs,
-      upActions,
-      upOut,
+      upgradePanel.root,
     );
   }
 
   renderFrame();
   renderInputs();
   renderActions();
-  renderUpgrade();
 
   return {
     setPrefill(hex) {
@@ -380,11 +273,11 @@ export function mountVerify(root: HTMLElement): VerifyView {
       renderFrame();
       renderInputs();
       renderActions();
-      renderUpgrade();
+      offlinePanel.relabel();
       batch.relabel();
+      upgradePanel.relabel();
       if (shown?.kind === 'report') shown.certificate.relabel();
       setChildren(out, render(shown));
-      showUpgrade(upShown);
     },
   };
 }

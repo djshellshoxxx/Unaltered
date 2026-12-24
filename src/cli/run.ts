@@ -6,6 +6,7 @@ import { isAbort, UnalteredError } from '../core/errors';
 import { collectAttestations, defaultVerifyConfig, parseProof, verify, type DetachedProof, type VerifyConfig, type VerifyReport, type VerifyState } from '../core/ots';
 import { checkTrustedHeader, verifyWithTrustedHeader, type TrustedHeaderEvidence, type TrustedHeaderState } from '../core/ots/trusted-header';
 import { pairEvidenceFiles } from '../core/reports/batch-pair';
+import { createBatchReportJson, summarizeBatch } from '../core/reports/batch-report';
 import { verifyBatch } from '../core/reports/batch-verify';
 import { createEvidenceZip } from '../core/reports/evidence-zip';
 import { createVerificationReportJson } from '../core/reports/verification';
@@ -125,31 +126,23 @@ async function batchCommand(args: readonly string[], io: CliIO, signal?: AbortSi
     throw cliError(DUPLICATE_PATHS);
   }
   const hexes = new Map<string, string>();
+  // One set of explorer sources for the run: receipts that share a block ask each explorer for it once.
+  const cfg = verifyConfig(signal);
   const results = await verifyBatch(pairs, async (pair) => {
     try {
       const ots = await readReceipt(pair.receiptName);
       const { hex, digest } = await hashFile(pair.fileName, signal);
       hexes.set(pair.fileName, hex);
-      return await verify(digest, ots, verifyConfig(signal));
+      return await verify(digest, ots, cfg);
     } catch (e) {
       throw new Error(safeError(e), { cause: e });
     }
   }, signal);
   // An interrupted batch is incomplete; a summary of it could read as a result for every file.
   throwIfAborted(signal);
-  const verified = results.filter((r) => r.status === 'VERIFIED').length;
-  const pending = results.filter((r) => r.status === 'PENDING').length;
-  const notVerified = results.length - verified - pending;
+  const { verified, pending, notVerified } = summarizeBatch(results);
   if (parsed.json) {
-    io.out(JSON.stringify({
-      format: 'UNALTERED-BATCH-VERIFICATION/1',
-      items: results.map((r) => r.status === 'ERROR'
-        ? { file: r.input.fileName, receipt: r.input.receiptName, status: 'ERROR', error: r.error }
-        : { file: r.input.fileName, receipt: r.input.receiptName, status: r.status,
-            report: JSON.parse(createVerificationReportJson(hexes.get(r.input.fileName)!, r.report)) as unknown }),
-      summary: { verified, pending, notVerified },
-      warning: 'Each item is checked independently. This summary is not a cryptographic signature and does not replace the original files or .ots receipts.',
-    }, null, 2) + '\n');
+    io.out(createBatchReportJson(results, (name) => hexes.get(name)));
   } else {
     for (const r of results) {
       if (r.status === 'ERROR') {

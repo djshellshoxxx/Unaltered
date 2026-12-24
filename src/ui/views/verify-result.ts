@@ -74,6 +74,7 @@ export function renderReport(r: VerifyReport, hex: string, fromLink: boolean, ow
     // The core detail describes a file; the link-specific body replaces it.
     r.state !== 'VERIFIED' && !linkBody && r.detail ? el('p', { class: 'muted' }, coreText(r.detail)) : null,
     failedSources(r),
+    disagreeingSources(r),
     el('dl', { class: 'details' }, ...detailRows),
   );
   if (r.state === 'VERIFIED') {
@@ -97,7 +98,15 @@ export function renderReport(r: VerifyReport, hex: string, fromLink: boolean, ow
 
 /** Hosts that did not answer, when the core reports them. */
 export function failedSources(r: VerifyReport): HTMLElement | null {
-  const failed = (r as VerifyReport & { sourcesFailed?: readonly string[] }).sourcesFailed;
+  const failed = r.sourcesFailed;
   if (!failed || failed.length === 0) return null;
   return el('p', { class: 'muted sources-failed' }, t('verify.sourcesFailed', { hosts: failed.join(', ') }));
+}
+
+/** Which explorers reported which block, so a disagreement can be looked into. */
+export function disagreeingSources(r: VerifyReport): HTMLElement | null {
+  const groups = r.sourcesDisagreeing;
+  if (!groups || groups.length === 0) return null;
+  return el('ul', { class: 'muted sources-disagreeing' }, ...groups.map((g) =>
+    el('li', { class: 'item-name' }, t('verify.sourceReported', { hosts: g.hosts.join(', '), hash: g.blockHash }))));
 }

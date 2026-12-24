@@ -207,7 +207,8 @@ No third-party source code was copied and no dependency changed.
 ## Distributed license notices — 2026-11-05
 
 The build now places the complete first-party `LICENSE` and the installed `@noble/hashes`
-MIT notice in explicit comments in every page, worker and CLI bundle. The source package's
+MIT notice in explicit comments in the page script, the hash worker and the CLI bundle (since 2026-12-24
+other inlined workers rely on the notices of the page script that carries them). The source package's
 comments had previously been removed by bundling without retaining its full notice in
 the distributed assets. Loose JavaScript, standalone HTML, the embedded worker, the CLI,
 all portable archives and the Pages site now carry both notices without a sidecar file.
@@ -228,6 +229,6 @@ audit or an audited-version comparison.
 - Decision record: [ADR-013](DECISIONS.md#adr-013-local-binary-qr-transport-for-standard-receipts) records the encoder/decoder choice, maintenance and audit limits, and the versioned transport. The integration review establishes no independent security audit of either QR library; pinning and round-trip tests are qualification evidence, not an audit claim.
 - Runtime QR decoder: `jsqr` **1.4.0**, Apache-2.0, exact version and npm SHA-512 integrity pinned in `package-lock.json`. Official source: https://github.com/cozmo/jsQR . The downloaded package's integrity was checked against npm's version-specific `dist.integrity` before local testing. It has no runtime package dependencies. The application uses `binaryData`, not its Unicode `data` string, and runs image decoding in a locally bundled, cancellable worker; no CDN fetch occurs.
 - QR encoder: Project Nayuki's MIT TypeScript implementation carried from the reviewed archival branch at Unaltered commit `cb703a4703dc49ec20c65f19f90bbcc6e68b27cf`, `src/vendor/qrcodegen.ts`. Original source: https://github.com/nayuki/QR-Code-generator . The inherited adaptation exports the namespace and isolates legacy vendor typing/linting. The integration does not rewrite QR error correction or placement.
-- Complete decoder, encoder and existing hash-library license notices are embedded in the distributed browser/worker/offline/CLI copies by `scripts/build.mjs`; regression tests check the emitted bytes. The notice text is not stripped from distribution by minification.
+- Complete decoder, encoder and existing hash-library license notices are embedded in the distributed browser, hash worker, offline and CLI copies by `scripts/build.mjs`; regression tests check the emitted bytes. The notice text is not stripped from distribution by minification.
 - Favicon: the owner's existing monochrome Unaltered U/checkmark artwork, converted to a metadata-free 64×64 PNG on the CDL dark background. A base64 source asset allows deterministic binary emission without adding a remote origin. No font files are embedded or redistributed.
 - Qualification-only external tool: Poppler's `pdfinfo`/`pdftoppm` from the Ubuntu runner package repository rasterize browser PDFs for tests. Poppler is not shipped to users or used by the application. Physical printing and camera capture require separate hardware testing; simulated scans do not establish universal scan reliability.

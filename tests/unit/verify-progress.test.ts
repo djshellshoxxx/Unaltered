@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { hashBlob, type HashOptions } from '../../src/core/hash/hasher';
-import { verify, type VerifyReport } from '../../src/core/ots/verify';
+import { verify } from '../../src/core/ots/verify';
 import { mountVerify, type VerifyView } from '../../src/ui/views/verify';
 import { setLang, t } from '../../src/ui/strings';
 import { doc, type FElement, installFakeDom } from './ui-fake-dom';
@@ -74,7 +74,7 @@ describe('single verification progress and retry', () => {
   });
 
   it('retries an unreachable check without hashing again, and lists failed hosts', async () => {
-    vi.mocked(verify).mockResolvedValueOnce({ state: 'UNREACHABLE', detail: 'x', sourcesFailed: ['mempool.space'] } as VerifyReport);
+    vi.mocked(verify).mockResolvedValueOnce({ state: 'UNREACHABLE', detail: 'x', sourcesFailed: ['mempool.space'] });
     choose();
     click('.actions', t('verify.check'));
     await vi.waitFor(() => expect(single().textContent).toContain(t('verify.sourcesFailed', { hosts: 'mempool.space' })));
@@ -86,6 +86,16 @@ describe('single verification progress and retry', () => {
     click('.actions', t('verify.check'));
     await vi.waitFor(() => expect(verify).toHaveBeenCalledTimes(3));
     expect(hashBlob).toHaveBeenCalledTimes(2);
+  });
+
+  it('says which explorer reported which block when they disagree', async () => {
+    const [one, two] = ['0'.repeat(63) + '1', '0'.repeat(63) + '2'];
+    vi.mocked(verify).mockResolvedValueOnce({ state: 'SOURCES_DISAGREE', detail: 'x',
+      sourcesDisagreeing: [{ hosts: ['mempool.space'], blockHash: one }, { hosts: ['blockstream.info'], blockHash: two }] });
+    choose();
+    click('.actions', t('verify.check'));
+    await vi.waitFor(() => expect(single().textContent).toContain(t('verify.sourceReported', { hosts: 'mempool.space', hash: one })));
+    expect(single().textContent).toContain(t('verify.sourceReported', { hosts: 'blockstream.info', hash: two }));
   });
 });
 

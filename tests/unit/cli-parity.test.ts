@@ -45,11 +45,11 @@ afterEach(() => {
 });
 
 /** Two agreeing explorers serving a header whose Merkle root is the given commitment. */
-function stubExplorers(commitment: Uint8Array, height = 42): { hashHex: string } {
+function stubExplorers(commitment: Uint8Array, height = 42): { hashHex: string; headerHex: string } {
   const header = makeHeader(commitment, 1_700_000_000);
-  vi.stubGlobal('fetch', routerFetch(explorer('mempool.space', { [height]: header.raw }),
-    explorer('blockstream.info', { [height]: header.raw })));
-  return { hashHex: header.hashHex };
+  vi.stubGlobal('fetch', vi.fn(routerFetch(explorer('mempool.space', { [height]: header.raw }),
+    explorer('blockstream.info', { [height]: header.raw }))));
+  return { hashHex: header.hashHex, headerHex: hexOf(header.raw) };
 }
 
 describe('cli inspect', () => {
@@ -133,12 +133,12 @@ describe('cli verify --json', () => {
     const file = join(d, 'a.txt');
     writeFileSync(file, 'abc');
     writeFileSync(join(d, 'r.ots'), bitcoinProof('abc'));
-    const { hashHex } = stubExplorers(sha('abc'));
+    const { hashHex, headerHex } = stubExplorers(sha('abc'));
     const { o, io } = capture();
     expect(await run(['verify', '--json', file, join(d, 'r.ots')], io)).toBe(0);
     const report = JSON.parse(o.out);
     expect(report.status).toBe('VERIFIED');
-    expect(report.bitcoin).toEqual({ height: 42, blockHash: hashHex, blockTimeUtc: '2023-11-14T22:13:20Z',
+    expect(report.bitcoin).toEqual({ height: 42, blockHash: hashHex, headerHex, blockTimeUtc: '2023-11-14T22:13:20Z',
       sourcesAgreeing: expect.arrayContaining(['mempool.space', 'blockstream.info']) });
   });
 
@@ -198,6 +198,8 @@ describe('cli batch', () => {
     const { o, io } = capture();
     expect(await run(['batch', a, b], io)).toBe(0);
     expect(o.out).toContain('summary: 2 verified, 0 pending, 0 not verified');
+    // Both receipts name the same block, so each explorer is asked once: block hash, then header.
+    expect(vi.mocked(fetch)).toHaveBeenCalledTimes(4);
   });
 
   it('exits 8 when any item fails, without hiding the other results or leaking lower-layer messages', async () => {
