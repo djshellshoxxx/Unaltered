@@ -87,6 +87,23 @@ describe('JPEG variants real encoders write', () => {
   });
 });
 
+describe('colour profiles and multi-picture data are told apart', () => {
+  const icc = segment(0xe2, concat(text('ICC_PROFILE\0'), Uint8Array.of(1, 1), new Uint8Array(20)));
+  const mpf = segment(0xe2, concat(text('MPF\0'), text('II*\0'), new Uint8Array(20)));
+
+  it('JPEG: reports the kind and flags only a dropped profile', () => {
+    const both = cleaned(cleanJpeg(afterSoi(JPEG_RESTART, icc, icc, mpf)));
+    expect(both.removed).toEqual(['Colour profile (ICC)', 'Multi-picture data (MPF)']);
+    expect(both.colorProfileRemoved).toBe(true);
+    expect(toHex(both.output)).toBe(toHex(JPEG_RESTART));
+    const pictures = cleaned(cleanJpeg(afterSoi(JPEG_RESTART, mpf)));
+    expect(pictures.removed).toEqual(['Multi-picture data (MPF)']);
+    expect(pictures).not.toHaveProperty('colorProfileRemoved');
+    expect(cleaned(cleanJpeg(afterSoi(JPEG_RESTART, segment(0xe2, text('FPXR\0'))))).removed).toEqual(['Other application data (APP2)']);
+    expect(cleaned(cleanJpeg(JPEG_RESTART))).not.toHaveProperty('colorProfileRemoved');
+  });
+});
+
 describe('PNG picture data', () => {
   const be32 = (n: number): Uint8Array => Uint8Array.of(n >>> 24, (n >>> 16) & 255, (n >>> 8) & 255, n & 255);
   const signature = Uint8Array.of(0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a);
@@ -127,7 +144,13 @@ describe('PNG picture data', () => {
       expect(toHex(inflateSync(b.get('IDAT')!)), label).toBe(toHex(raw));
       for (const type of ['IHDR', 'PLTE', 'tRNS']) expect(b.get(type), label).toEqual(a.get(type));
       expect(contains(r.output, 'SECRET')).toBe(false);
+      expect(r.removed).toContain('Colour profile (ICC)');
+      expect(r.colorProfileRemoved).toBe(true);
     }
+  });
+
+  it('does not flag a colour profile that was not there', () => {
+    expect(cleaned(cleanPng(png(8, 2, 3).file))).not.toHaveProperty('colorProfileRemoved');
   });
 });
 

@@ -1,11 +1,12 @@
 // PNG allowlist rewriter (SPEC 8.2).
 import { concatParts } from '../bytes';
 import { crc32 } from '../crc32';
+import { inspectExif } from './exif';
 
 export { crc32 };
 
 export type PngResult =
-  | { kind: 'cleaned'; output: Uint8Array; removed: string[] }
+  | { kind: 'cleaned'; output: Uint8Array; removed: string[]; orientation?: number; colorProfileRemoved?: boolean }
   | { kind: 'unsupported'; reason: string }
   | { kind: 'rejected'; reason: string };
 
@@ -76,6 +77,8 @@ export function cleanPng(input: Uint8Array): PngResult {
   let colorType = -1;
   let bitDepth = 0;
   let paletteEntries = 0;
+  let colorProfileRemoved = false;
+  let orientation: number | undefined;
   while (pos < n && !sawEnd) {
     if (pos + 12 > n) return rej('The PNG ends unexpectedly.');
     const len = dv.getUint32(pos);
@@ -142,9 +145,15 @@ export function cleanPng(input: Uint8Array): PngResult {
         type === 'eXIf' ? 'Camera data (EXIF)'
         : type === 'tEXt' || type === 'zTXt' || type === 'iTXt' ? 'Text data (may include XMP)'
         : type === 'tIME' ? 'Modification time'
-        : type === 'iCCP' ? 'Colour profile'
+        : type === 'iCCP' ? 'Colour profile (ICC)'
         : `Other data (${type})`,
       );
+      if (type === 'eXIf') {
+        const info = inspectExif(input.subarray(pos + 8, pos + 8 + len));
+        orientation = info.orientation; // browsers rotate PNGs by it too
+        info.kinds.forEach(note);
+      }
+      if (type === 'iCCP') colorProfileRemoved = true;
     }
     first = false;
     pos += 12 + len;
@@ -155,7 +164,7 @@ export function cleanPng(input: Uint8Array): PngResult {
   const output = concatParts(out);
   const bad = selfCheckPng(output);
   if (bad) return rej(`Internal self-check failed: ${bad}`);
-  return { kind: 'cleaned', output, removed };
+  return { kind: 'cleaned', output, removed, ...(orientation === undefined ? {} : { orientation }), ...(colorProfileRemoved ? { colorProfileRemoved } : {}) };
 }
 
 export function selfCheckPng(b: Uint8Array): string | null {

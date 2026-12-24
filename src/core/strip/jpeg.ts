@@ -1,8 +1,9 @@
 // JPEG allowlist rewriter (SPEC 8.1). Re-emits only known-safe structure; drops everything else.
 import { concatParts } from '../bytes';
+import { inspectExif } from './exif';
 
 export type JpegResult =
-  | { kind: 'cleaned'; output: Uint8Array; removed: string[]; orientation?: number }
+  | { kind: 'cleaned'; output: Uint8Array; removed: string[]; orientation?: number; colorProfileRemoved?: boolean }
   | { kind: 'unsupported'; reason: string }
   | { kind: 'rejected'; reason: string };
 
@@ -14,32 +15,6 @@ const isArithOrHier = (m: number): boolean => (m >= 0xc9 && m <= 0xcb) || (m >= 
 const isRst = (m: number): boolean => m >= 0xd0 && m <= 0xd7;
 
 const ascii = (b: Uint8Array, off: number, s: string): boolean => off + s.length <= b.length && [...s].every((c, i) => b[off + i] === c.charCodeAt(0));
-
-/** Read EXIF orientation and GPS presence from an APP1 Exif payload (best-effort, bounds-checked, read-only). */
-function inspectExif(p: Uint8Array): { orientation?: number; gps: boolean } {
-  // p starts at "Exif\0\0"
-  const t = p.subarray(6);
-  if (t.length < 8) return { gps: false };
-  const le = t[0] === 0x49 && t[1] === 0x49;
-  if (!le && !(t[0] === 0x4d && t[1] === 0x4d)) return { gps: false };
-  const dv = new DataView(t.buffer, t.byteOffset, t.byteLength);
-  const u16 = (o: number): number => dv.getUint16(o, le);
-  const u32 = (o: number): number => dv.getUint32(o, le);
-  if (u16(2) !== 42) return { gps: false };
-  const ifd = u32(4);
-  if (ifd + 2 > t.length) return { gps: false };
-  const n = Math.min(u16(ifd), 512);
-  let orientation: number | undefined;
-  let gps = false;
-  for (let i = 0; i < n; i++) {
-    const e = ifd + 2 + i * 12;
-    if (e + 12 > t.length) break;
-    const tag = u16(e);
-    if (tag === 0x0112) orientation = u16(e + 8);
-    if (tag === 0x8825) gps = true;
-  }
-  return orientation === undefined ? { gps } : { orientation, gps };
-}
 
 /** Exact-structure validators: kept segments are copied byte for byte, so they must carry no free-form bytes. */
 function validDqt(p: Uint8Array): boolean {
@@ -86,6 +61,7 @@ export function cleanJpeg(input: Uint8Array): JpegResult {
   const out: Uint8Array[] = [Uint8Array.of(0xff, 0xd8)];
   const removed: string[] = [];
   let orientation: number | undefined;
+  let colorProfileRemoved = false;
   let sawSof = false;
   let lossless = false;
   let sawSos = false;
@@ -146,13 +122,17 @@ export function cleanJpeg(input: Uint8Array): JpegResult {
         if (adobeAt < 0) adobeAt = out.push(hdr) - 1;
         else out[adobeAt] = hdr;
       } else if (marker === 0xe1 && ascii(payload, 0, 'Exif\0\0')) {
-        const info = inspectExif(payload);
+        const info = inspectExif(payload.subarray(6));
         if (info.orientation !== undefined) orientation = info.orientation;
-        note(info.gps ? 'Camera data (EXIF), including GPS location' : 'Camera data (EXIF)');
+        note('Camera data (EXIF)');
+        info.kinds.forEach(note);
       } else if (marker === 0xe1 && ascii(payload, 0, 'http://ns.adobe.com/xap/1.0/\0')) {
         note('Editing data (XMP)');
-      } else if (marker === 0xe2) {
-        note('Colour profile / multi-picture data (APP2)');
+      } else if (marker === 0xe2 && ascii(payload, 0, 'ICC_PROFILE\0')) {
+        note('Colour profile (ICC)');
+        colorProfileRemoved = true;
+      } else if (marker === 0xe2 && ascii(payload, 0, 'MPF\0')) {
+        note('Multi-picture data (MPF)');
       } else if (marker === 0xed) {
         note('Photoshop / IPTC data (APP13)');
       } else {
@@ -228,7 +208,7 @@ export function cleanJpeg(input: Uint8Array): JpegResult {
   const output = concatParts(out);
   const check = selfCheckJpeg(output);
   if (check) return rej(`Internal self-check failed: ${check}`);
-  return orientation === undefined ? { kind: 'cleaned', output, removed } : { kind: 'cleaned', output, removed, orientation };
+  return { kind: 'cleaned', output, removed, ...(orientation === undefined ? {} : { orientation }), ...(colorProfileRemoved ? { colorProfileRemoved } : {}) };
 }
 
 /** Re-parse the output and assert only allowlisted markers remain and nothing follows EOI. Returns an error string or null. */
