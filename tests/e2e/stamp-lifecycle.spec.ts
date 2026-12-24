@@ -22,7 +22,7 @@ test('cancelling a file while it is being fingerprinted settles the item instead
   await cancel.focus();
   await page.keyboard.press('Enter');
 
-  await expect(item.locator('[role=alert]')).toHaveText('Cancelled. Remove this file, or add it again to start over.');
+  await expect(item.locator('[role=alert]')).toHaveText('Cancelled. Try again, or remove this file.');
   await expect(item.locator('progress')).toHaveCount(0);
   await expect(item.getByRole('button', { name: 'Cancel', exact: true })).toHaveCount(0);
   await expect(page.locator('.stamp .actions, #stamp .actions').getByText('Remove files marked with a problem to continue.')).toBeVisible();
