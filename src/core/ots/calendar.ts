@@ -4,7 +4,7 @@
 import { toHex } from '../bytes';
 import { UnalteredError, safeMessage } from '../errors';
 import { DEFAULT_CALENDARS, DEFAULT_MIN_CALENDARS } from '../net/allowlist';
-import { netFetch, type NetPolicy } from '../net/fetch';
+import { netFetch, type NetPolicy, type NetResponse } from '../net/fetch';
 import { collectAttestations, mergeTree, mergeTrees, parseProof, parseTimestampBody, serializeProof, type Leaf } from './codec';
 import { probeLiveness, type CalendarLiveness } from './liveness';
 import { applyOp } from './ops';
@@ -24,6 +24,28 @@ export interface StampConfig {
    * its recorded public canary commitment. Off by default; the browser Verify view turns it on.
    */
   liveness?: boolean;
+  /** Upgrade only: pass the same session for every receipt of one run, so equal lookups are sent once. */
+  session?: UpgradeSession;
+}
+
+/**
+ * Transport shared by one run over several receipts. Files stamped together commit to one Merkle tip, so without this
+ * each receipt would repeat the same calendar requests. Replies are still parsed and checked per receipt. A failed or
+ * pending reply is shared too: start a new session to ask again.
+ */
+export interface UpgradeSession {
+  readonly replies: Map<string, Promise<NetResponse>>;
+  readonly liveness: Map<string, Promise<CalendarLiveness>>;
+}
+
+export const createUpgradeSession = (): UpgradeSession => ({ replies: new Map(), liveness: new Map() });
+
+function shared<T>(cache: Map<string, Promise<T>> | undefined, key: string, start: () => Promise<T>): Promise<T> {
+  const known = cache?.get(key);
+  if (known) return known;
+  const started = start();
+  cache?.set(key, started);
+  return started;
 }
 
 export const defaultStampConfig = (): StampConfig => ({ calendars: DEFAULT_CALENDARS, minAccepted: DEFAULT_MIN_CALENDARS });
@@ -208,7 +230,8 @@ export async function upgrade(ots: Uint8Array, cfg: StampConfig): Promise<Upgrad
         return;
       }
       try {
-        const res = await netFetch(`${base}/timestamp/${toHex(msg)}`, { headers: ACCEPT, signal: cfg.signal }, cfg.net);
+        const url = `${base}/timestamp/${toHex(msg)}`;
+        const res = await shared(cfg.session?.replies, url, () => netFetch(url, { headers: ACCEPT, signal: cfg.signal }, cfg.net));
         if (res.status === 404) {
           calendars.push({ url: base, ok: true, error: 'Not yet confirmed.' });
           return;
@@ -238,7 +261,7 @@ export async function upgrade(ots: Uint8Array, cfg: StampConfig): Promise<Upgrad
   // R1 (ADR-014): only a still-pending receipt needs the reachable-versus-blocked hint. At most one canary per calendar.
   if (cfg.liveness === true && proofStatus(proof) === 'pending') {
     const unreadable = [...new Set(calendars.filter((c) => c.unreadable === true).map((c) => c.url))];
-    const found = await Promise.all(unreadable.map(async (url) => [url, await probeLiveness(url, { net: cfg.net, signal: cfg.signal })] as const));
+    const found = await Promise.all(unreadable.map(async (url) => [url, await shared(cfg.session?.liveness, url, () => probeLiveness(url, { net: cfg.net, signal: cfg.signal }))] as const));
     const byUrl = new Map(found);
     for (const c of calendars) {
       const state = c.unreadable === true ? byUrl.get(c.url) : undefined;

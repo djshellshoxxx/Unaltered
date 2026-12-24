@@ -62,6 +62,8 @@ export function calendar(
   host: string,
   opts: {
     onDigest?: (digest: Uint8Array) => TsNode;
+    /** Answers any commitment lookup; takes precedence over `upgrades`. */
+    onTimestamp?: (commitment: Uint8Array) => TsNode;
     upgrades?: Map<string, TsNode>;
     status?: number;
   } = {},
@@ -76,7 +78,7 @@ export function calendar(
     }
     const m = /^\/timestamp\/([0-9a-f]+)$/.exec(url.pathname);
     if (m) {
-      const n = opts.upgrades?.get(m[1]!);
+      const n = opts.onTimestamp?.(fromHex(m[1]!)) ?? opts.upgrades?.get(m[1]!);
       return n ? bin(serializeTree(n)) : text('Pending confirmation in Bitcoin blockchain', 404);
     }
     return null;

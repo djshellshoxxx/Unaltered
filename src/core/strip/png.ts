@@ -1,5 +1,8 @@
 // PNG allowlist rewriter (SPEC 8.2).
 import { concatParts } from '../bytes';
+import { crc32 } from '../crc32';
+
+export { crc32 };
 
 export type PngResult =
   | { kind: 'cleaned'; output: Uint8Array; removed: string[] }
@@ -8,21 +11,6 @@ export type PngResult =
 
 const SIG = Uint8Array.of(0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a);
 const rej = (reason: string): PngResult => ({ kind: 'rejected', reason });
-
-let table: Uint32Array | null = null;
-export function crc32(data: Uint8Array): number {
-  if (!table) {
-    table = new Uint32Array(256);
-    for (let i = 0; i < 256; i++) {
-      let c = i;
-      for (let k = 0; k < 8; k++) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1;
-      table[i] = c >>> 0;
-    }
-  }
-  let c = 0xffffffff;
-  for (const b of data) c = table[(c ^ b) & 0xff]! ^ (c >>> 8);
-  return (c ^ 0xffffffff) >>> 0;
-}
 
 const typeName = (b: Uint8Array, o: number): string => String.fromCharCode(b[o]!, b[o + 1]!, b[o + 2]!, b[o + 3]!);
 const KEEP = new Set(['IHDR', 'PLTE', 'tRNS', 'IDAT', 'IEND', 'sRGB']);
