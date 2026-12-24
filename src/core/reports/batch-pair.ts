@@ -6,7 +6,13 @@ export type PairProblem =
 
 export interface EvidencePair { fileName: string; receiptName: string }
 
-const repeated = (names: readonly string[]): string[] => [...new Set(names.filter((name, i) => names.indexOf(name) !== i))];
+/** One pass: a whole folder of receipts can be selected, and this runs on the main thread. */
+function repeated(names: readonly string[]): string[] {
+  const seen = new Set<string>();
+  const again = new Set<string>();
+  for (const name of names) (seen.has(name) ? again : seen).add(name);
+  return [...again];
+}
 
 /**
  * Match by naming convention only, never by list position. A receipt named for the file comes first (exact, or the

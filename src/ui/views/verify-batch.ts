@@ -21,6 +21,8 @@ interface Run {
   results: BatchResult<BatchItem>[];
   /** progress is null once hashing ends and the Bitcoin sources are being checked. */
   current: { index: number; name: string; progress: number | null };
+  /** Kept so the report and a retry never read a file again. */
+  digests: Map<string, { digest: Uint8Array; hex: string }>;
   report: Blob | null;
 }
 type Shown = Run | { kind: 'cancelled' } | { kind: 'pair-error'; problems: PairProblem[] } | { kind: 'error'; message: string } | null;
@@ -30,18 +32,29 @@ export interface BatchView {
   relabel(): void;
 }
 
+// A larger list would not help anyone fix the selection, and the alert reads all of it out.
+const MAX_PROBLEMS = 20;
+
 const isReceiptName = (name: string): boolean => /\.ots$/i.test(name);
 
+/** Every name the pairing rules accept for the receipt of `name`. */
+const receiptNamesFor = (name: string): string[] =>
+  [`${name}.ots`, receiptName(name), `${name}.upgraded.ots`, upgradedName(`${name}.ots`)].filter((n) => n !== name);
+
 /**
- * A mixed selection holds originals and receipts together. A .ots file whose own receipt is also selected is an
- * original (stamping a receipt is allowed). A selection of only one sort is left to the input it was given to.
+ * A mixed selection holds originals and receipts together. Stamping a receipt is allowed, so a .ots file is an
+ * original when its own receipt is also selected, or when it was chosen as an original and no file it could be the
+ * receipt of is selected with it. A selection of only one sort is left to the input it was given to.
+ * `complete` means every original brought its receipt: the selection is a batch of its own.
  */
-function splitSelection(selected: File[]): { files: File[]; receipts: File[] } | null {
+function splitSelection(selected: File[], into: 'files' | 'receipts'): { files: File[]; receipts: File[]; complete: boolean } | null {
   const names = new Set(selected.map((f) => f.name));
-  const isReceipt = (f: File): boolean => isReceiptName(f.name) && !names.has(`${f.name}.ots`);
+  const expected = new Set(selected.flatMap((f) => receiptNamesFor(f.name)));
+  const hasReceipt = (f: File): boolean => receiptNamesFor(f.name).some((n) => names.has(n));
+  const isReceipt = (f: File): boolean => isReceiptName(f.name) && !hasReceipt(f) && (into === 'receipts' || expected.has(f.name));
   const receipts = selected.filter(isReceipt);
   const files = selected.filter((f) => !isReceipt(f));
-  return receipts.length > 0 && files.length > 0 ? { files, receipts } : null;
+  return receipts.length > 0 && files.length > 0 ? { files, receipts, complete: files.every(hasReceipt) } : null;
 }
 
 function problemText(p: PairProblem): string | null {
@@ -75,16 +88,18 @@ function resultItem(item: BatchResult<BatchItem>): HTMLElement {
 
 export function mountBatch(owner: HTMLElement): BatchView {
   const root = el('section', { class: 'batch-verify' });
-  const output = el('div', { class: 'batch-results', 'aria-live': 'polite' });
+  // item-name lets long file names wrap, so a narrow screen does not scroll sideways (NFR-8).
+  const output = el('div', { class: 'batch-results item-name', 'aria-live': 'polite' });
   const actions = el('div', { class: 'actions' });
   let files: File[] = [];
   let receipts: File[] = [];
   let controller: AbortController | null = null;
   let generation = 0;
   let shown: Shown = null;
-  // Kept while a batch runs so progress and new results extend the live region instead of replacing it.
+  // Kept for the length of a run: progress and new results extend the live region, and rows already read out are
+  // not inserted a second time when it ends.
+  let frame: { results: Run['results']; head: HTMLElement; trust: HTMLElement; list: HTMLElement; foot: HTMLElement } | null = null;
   let step: HTMLElement | null = null;
-  let list: HTMLElement | null = null;
 
   function renderStep(run: Run): void {
     if (!step) return;
@@ -95,50 +110,65 @@ export function mountBatch(owner: HTMLElement): BatchView {
       : el('label', { class: 'progress-label' }, `${label} – ${t('verify.hashing')}`, el('progress', { max: 1, value: progress })));
   }
 
-  function renderRun(run: Run): Node[] {
-    const running = run.phase === 'running';
-    list = el('ul', {}, ...run.results.map(resultItem));
-    step = running ? el('div', {}) : null;
-    if (step) renderStep(run);
-    if (step) return [el('p', { role: 'status' }, t('batch.working')), step, list];
+  /** FR-8: a confirmed result is never on screen without its trust level, streamed ones included. */
+  function renderTrust(run: Run): void {
+    if (!frame || frame.trust.firstChild || !run.results.some((r) => r.status === 'VERIFIED')) return;
+    setChildren(frame.trust, el('div', { class: 'notice trust' },
+      el('p', {}, el('strong', {}, t('verify.trust.title')), ' ', t('verify.trust.l1')),
+      el('p', {}, t('verify.trust.l2')),
+      el('p', { class: 'muted' }, t('verify.trust.timeCaveat')),
+      localNodeInstructions()));
+  }
+
+  function renderRun(run: Run): void {
+    if (frame?.results !== run.results) {
+      frame = { results: run.results, head: el('div', {}), trust: el('div', {}), list: el('ul', {}, ...run.results.map(resultItem)), foot: el('div', {}) };
+      setChildren(output, frame.head, frame.trust, frame.list, frame.foot);
+    }
+    const { head, foot } = frame;
+    renderTrust(run);
+    if (run.phase === 'running') {
+      step = el('div', {});
+      renderStep(run);
+      setChildren(head, el('p', { role: 'status' }, t('batch.working')), step);
+      setChildren(foot);
+      return;
+    }
+    step = null;
     const summary = summarizeBatch(run.results);
-    const nodes: Node[] = [];
-    if (run.phase === 'cancelled') {
-      nodes.push(el('p', { role: 'status' }, t('batch.cancelled')),
-        el('p', { class: 'notice warn' }, t('batch.incomplete', { done: run.results.length, total: run.total })));
-    }
-    nodes.push(el('p', { class: 'batch-summary' }, el('strong', {}, t('batch.summary', summary))));
-    if (summary.pending > 0) nodes.push(el('p', { class: 'notice pending' }, t('copy.pendingNotProof')));
-    // FR-8: a confirmed result is never shown without its trust level.
-    if (summary.verified > 0) {
-      nodes.push(el('div', { class: 'notice trust' },
-        el('p', {}, el('strong', {}, t('verify.trust.title')), ' ', t('verify.trust.l1')),
-        el('p', {}, t('verify.trust.l2')),
-        el('p', { class: 'muted' }, t('verify.trust.timeCaveat')),
-        localNodeInstructions()));
-    }
-    nodes.push(list);
-    if (run.report) {
-      nodes.push(downloadLink(t('batch.download'),
+    setChildren(head,
+      run.phase === 'cancelled' ? el('p', { role: 'status' }, t('batch.cancelled')) : null,
+      run.phase === 'cancelled' ? el('p', { class: 'notice warn' }, t('batch.incomplete', { done: run.results.length, total: run.total })) : null,
+      el('p', { class: 'batch-summary' }, el('strong', {}, t('batch.summary', summary))),
+      summary.pending > 0 ? el('p', { class: 'notice pending' }, t('copy.pendingNotProof')) : null,
+    );
+    setChildren(foot,
+      run.report ? downloadLink(t('batch.download'),
         run.phase === 'done' ? 'unaltered-batch-report.json' : 'unaltered-batch-report-incomplete.json',
-        run.report, 'application/json', undefined, { owner: root, key: 'batch-report' }));
-    }
-    return nodes;
+        run.report, 'application/json', undefined, { owner: root, key: 'batch-report' }) : null,
+      run.phase === 'done' && run.results.some((r) => r.status === 'UNREACHABLE')
+        ? el('button', { id: 'batch-retry', type: 'button', class: 'button', onclick: () => void start(run) }, t('verify.tryAgain'))
+        : null,
+    );
   }
 
   function show(next: Shown): void {
     if (next !== shown) revokeOwner(root);
     shown = next;
-    step = list = null;
+    if (next?.kind === 'run') {
+      renderRun(next);
+      return;
+    }
+    frame = step = null;
     if (next === null) setChildren(output);
     else if (next.kind === 'cancelled') setChildren(output, el('p', { role: 'status' }, t('batch.cancelled')));
     else if (next.kind === 'pair-error') {
       const lines = next.problems.map(problemText).filter((line): line is string => line !== null);
+      if (lines.length > MAX_PROBLEMS) lines.push(t('batch.problem.more', { n: lines.splice(MAX_PROBLEMS).length }));
       setChildren(output, el('div', { role: 'alert', class: 'error' },
         el('p', {}, t('batch.pairError')),
         lines.length ? el('ul', {}, ...lines.map((line) => el('li', {}, line))) : null));
-    } else if (next.kind === 'error') setChildren(output, el('p', { class: 'error', role: 'alert' }, coreText(next.message)));
-    else setChildren(output, ...renderRun(next));
+    } else setChildren(output, el('p', { class: 'error', role: 'alert' }, coreText(next.message)));
   }
 
   function stop(next: Shown): void {
@@ -148,11 +178,11 @@ export function mountBatch(owner: HTMLElement): BatchView {
     show(next);
   }
 
-  /** Ends a run with what completed; the digests stay with the run so the report never re-reads a file. */
-  function finish(run: Run, phase: 'done' | 'cancelled', digests: Map<string, string>): Run {
+  /** Ends a run with what completed. */
+  function finish(run: Run, phase: 'done' | 'cancelled'): Run {
     let report: Blob | null = null;
     if (run.results.length > 0) {
-      report = new Blob([createBatchReportJson(run.results, (name) => digests.get(name), run.total)], { type: 'application/json' });
+      report = new Blob([createBatchReportJson(run.results, (name) => run.digests.get(name)?.hex, run.total)], { type: 'application/json' });
     }
     return { ...run, phase, report };
   }
@@ -168,7 +198,8 @@ export function mountBatch(owner: HTMLElement): BatchView {
     );
   }
 
-  async function start(): Promise<void> {
+  /** `previous` makes this a retry: only its unreachable items go to the network again, without re-hashing. */
+  async function start(previous?: Run): Promise<void> {
     if (controller) return;
     const selectedFiles = [...files];
     const selectedReceipts = [...receipts];
@@ -183,35 +214,48 @@ export function mountBatch(owner: HTMLElement): BatchView {
     const stopIfCancelled = (): void => {
       if (abort.signal.aborted) throw new UnalteredError('ABORTED', 'Cancelled');
     };
-    const digests = new Map<string, string>();
-    const run: Run = { kind: 'run', phase: 'running', total: pairs.length, results: [], current: { index: 0, name: pairs[0]!.fileName, progress: 0 }, report: null };
+    const run: Run = { kind: 'run', phase: 'running', total: pairs.length, results: [], current: { index: 0, name: pairs[0]!.fileName, progress: 0 },
+      digests: new Map(previous?.digests), report: null };
     controller = abort;
     cancel = () => {
-      stop(run.results.length > 0 ? finish(run, 'cancelled', digests) : { kind: 'cancelled' });
+      stop(previous ?? (run.results.length > 0 ? finish(run, 'cancelled') : { kind: 'cancelled' }));
       renderActions();
     };
     renderActions();
+    // The retry button is about to go; hold keyboard users at the results.
+    if (previous) {
+      output.setAttribute('tabindex', '-1');
+      output.focus();
+    }
     show(run);
     try {
       await verifyBatch(pairs, async (pair) => {
         stopIfCancelled();
+        const earlier = previous?.results.find((r) => r.input.fileName === pair.fileName);
+        if (earlier && earlier.status !== 'UNREACHABLE') {
+          if (earlier.status === 'ERROR') throw new Error(earlier.error);
+          return earlier.report;
+        }
         const file = selectedFiles.find((f) => f.name === pair.fileName)!;
         const receipt = selectedReceipts.find((f) => f.name === pair.receiptName)!;
         run.current = { index: run.results.length, name: pair.fileName, progress: 0 };
         renderStep(run);
         try {
           checkReceiptSize(receipt);
-          const hashed = await hashBlob(file, {
-            signal: abort.signal,
-            onProgress: (done) => {
-              if (!current()) return;
-              run.current.progress = file.size === 0 ? 1 : Math.min(1, done / file.size);
-              const bar = step?.querySelector('progress');
-              if (bar) bar.value = run.current.progress;
-            },
-          });
-          stopIfCancelled();
-          digests.set(pair.fileName, hashed.hex);
+          let hashed = run.digests.get(pair.fileName);
+          if (!hashed) {
+            hashed = await hashBlob(file, {
+              signal: abort.signal,
+              onProgress: (done) => {
+                if (!current()) return;
+                run.current.progress = file.size === 0 ? 1 : Math.min(1, done / file.size);
+                const bar = step?.querySelector('progress');
+                if (bar) bar.value = run.current.progress;
+              },
+            });
+            stopIfCancelled();
+            run.digests.set(pair.fileName, hashed);
+          }
           const proof = new Uint8Array(await awaitAbortable(receipt.arrayBuffer(), abort.signal));
           stopIfCancelled();
           run.current.progress = null;
@@ -224,10 +268,11 @@ export function mountBatch(owner: HTMLElement): BatchView {
       }, abort.signal, (result) => {
         if (!current()) return;
         run.results.push(result);
-        list?.appendChild(resultItem(result));
+        frame?.list.appendChild(resultItem(result));
+        renderTrust(run);
       });
       if (!current()) return;
-      const done = finish(run, 'done', digests);
+      const done = finish(run, 'done');
       show(done);
       announce(t('batch.summary', summarizeBatch(done.results)), owner);
     } catch (error) {
@@ -242,8 +287,10 @@ export function mountBatch(owner: HTMLElement): BatchView {
 
   function select(selected: File[], into: 'files' | 'receipts'): void {
     stop(null);
-    const split = splitSelection(selected);
-    if (split) ({ files, receipts } = split);
+    const split = splitSelection(selected, into);
+    const other = into === 'files' ? receipts : files;
+    // A stray file among the receipts must not throw away what was chosen in the other input.
+    if (split && (other.length === 0 || split.complete)) ({ files, receipts } = split);
     else if (into === 'files') files = selected;
     else receipts = selected;
     renderActions();
@@ -261,6 +308,7 @@ export function mountBatch(owner: HTMLElement): BatchView {
       output,
     );
     renderActions();
+    frame = null;
     show(shown);
   }
 
