@@ -26,17 +26,18 @@ node dist/unaltered-cli-0.3.1.mjs inspect --json "example.pdf.ots"
 node dist/unaltered-cli-0.3.1.mjs batch --json "a.txt" "b.txt"
 node dist/unaltered-cli-0.3.1.mjs evidence "example.pdf" "example.pdf.ots" "evidence.zip"
 node dist/unaltered-cli-0.3.1.mjs verify-offline "example.pdf" "example.pdf.ots" 850000 BLOCK_HASH header.hex
+node dist/unaltered-cli-0.3.1.mjs verify-offline "example.pdf" "example.pdf.ots" "saved-report.json"
 ```
 
 - **hash:** compute the local SHA-256 digest of one or more files, in `sha256sum` format. Does not create a timestamp.
 - **stamp:** submit 1-50 files in one batch to the built-in calendars (at least 2 must accept) and write `<file>.ots` next to each. Nothing is overwritten. The receipt is **pending, not yet proof**, and covers the file as is. Keep file and receipt, and run `upgrade` later.
 - **upgrade:** ask the calendars for Bitcoin data and write `<name>.upgraded.ots` beside each receipt that changed. The input is not modified. A failed calendar is listed, but does not change the exit code if the receipt has Bitcoin data or another calendar answered. If interrupted, receipts already upgraded stay and are named on stderr. Upgrading is **not** verification: run `verify` next.
 - **clean:** write a copy of a JPEG, PNG, WAV or MP3 without hidden metadata (256 MiB limit) and print its SHA-256. It removes metadata only, not anything visible or audible in the content. Stamp the cleaned copy if that is what you will share.
-- **verify:** check file/receipt binding and available Bitcoin evidence. Defaults to `<file>.ots` if receipt is omitted. `--json` provides machine-readable results.
+- **verify:** check file/receipt binding and available Bitcoin evidence. If the receipt is omitted, `<file>.ots` is used, or `<file>.upgraded.ots` when only that exists. With both, a pending result is followed by a note on stderr naming the upgraded one. `--json` provides machine-readable results.
 - **inspect:** parse and summarize receipt data offline. A successful inspection is **not** verification.
-- **batch:** verify 1–50 files independently; each needs an exact matching `<file>.ots` receipt. JSON is available.
+- **batch:** verify 1–50 files independently; each needs a receipt named as for `verify`. JSON is available.
 - **evidence:** create a ZIP containing the selected evidence and manifest, subject to the combined 16 MiB limit. Never overwrites an existing output. Exporting does not prove validity.
-- **verify-offline:** compare the file and receipt with caller-supplied trusted block-header evidence; does not establish Bitcoin chain consensus. Replace `BLOCK_HASH` and `header.hex` with actual independently trusted evidence.
+- **verify-offline:** compare the file and receipt with caller-supplied trusted block-header evidence; does not establish Bitcoin chain consensus. Replace `BLOCK_HASH` and `header.hex` with actual independently trusted evidence, or give a verification report you saved from a `VERIFIED` result.
 
 For `stamp`, `upgrade`, `clean`, `verify`, `batch`, `inspect` and `verify-offline`, put `--json` before paths. Use `--` to terminate option parsing when a path starts with `--`. `--help` and `--version` exit 0.
 

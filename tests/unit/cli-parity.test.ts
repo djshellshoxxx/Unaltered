@@ -167,6 +167,28 @@ describe('cli verify --json', () => {
   });
 });
 
+describe('cli default receipt', () => {
+  it('uses the upgraded receipt when it is the only one, and only mentions it beside a plain one', async () => {
+    const d = tmp();
+    const file = join(d, 'a.txt');
+    writeFileSync(file, 'abc');
+    writeFileSync(`${file}.upgraded.ots`, bitcoinProof('abc'));
+    stubExplorers(sha('abc'));
+    for (const command of ['verify', 'batch']) {
+      const { o, io } = capture();
+      expect(await run([command, file], io), command).toBe(0);
+      expect(o.err).toBe('');
+    }
+    writeFileSync(`${file}.ots`, pendingProof('abc'));
+    for (const command of ['verify', 'batch']) {
+      const { o, io } = capture();
+      expect(await run([command, '--json', file], io), command).toBe(2);
+      expect(() => JSON.parse(o.out) as unknown).not.toThrow();
+      expect(o.err).toBe(`note: ${file}.upgraded.ots also exists and was not checked; name it to check it\n`);
+    }
+  });
+});
+
 describe('cli batch', () => {
   it('verifies each file against <file>.ots independently and reports every result', async () => {
     const d = tmp();

@@ -11,6 +11,7 @@ import { after, test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { runInNewContext } from 'node:vm';
 import { gunzipSync } from 'node:zlib';
+import { makeTarGz, makeZip } from '../../scripts/lib/archive.mjs';
 
 const repo = fileURLToPath(new URL('../..', import.meta.url));
 const { version } = JSON.parse(readFileSync(join(repo, 'package.json'), 'utf8'));
@@ -481,4 +482,16 @@ test('the Linux checksum helper checks its own folder, whatever CDPATH says', (t
   appendFileSync(join(root, 'pkg', 'main.js'), 'damaged');
   const run = spawnSync('sh', ['pkg/verify-checksums.sh'], { cwd: root, encoding: 'utf8', env: { ...process.env, CDPATH: join(root, 'decoy') } });
   assert.notEqual(run.status, 0, `${run.stdout}${run.stderr}`);
+});
+
+test('the archive writers refuse names that could leave the folder or collide', () => {
+  const data = Buffer.from('x');
+  for (const make of [makeZip, makeTarGz]) {
+    assert.ok(make([{ name: 'a/b.txt', data }, { name: 'c.txt', data }]).length > 0);
+    for (const name of ['', '/a', '../a', 'a/../b', 'a//b', './a', 'a/', 'a\\b', 'C:a', 'a\nb', 'a\0b', 'año', 'a b']) {
+      assert.throws(() => make([{ name, data }]), /unsafe archive entry name/, JSON.stringify(name));
+    }
+    assert.throws(() => make([{ name: 'A.txt', data }, { name: 'a.txt', data }]), /duplicate archive entry name/);
+  }
+  assert.throws(() => makeZip(Array.from({ length: 0x10000 }, (_, i) => ({ name: `f${i}`, data }))), /too many archive entries/);
 });

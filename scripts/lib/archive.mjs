@@ -12,11 +12,27 @@ export const crc32 = (buf) => {
   return (c ^ 0xffffffff) >>> 0;
 };
 
+/** The archives are built from fixed names; a name that could escape the folder or collide is a build mistake. */
+function checkEntries(entries) {
+  const seen = new Set();
+  for (const { name, data } of entries) {
+    if (!/^[\x21-\x7e]+$/.test(name) || /[\\:]/.test(name) || name.split('/').some((part) => part === '' || part === '.' || part === '..')) {
+      throw new Error(`unsafe archive entry name: ${JSON.stringify(name)}`);
+    }
+    const id = name.toLowerCase();
+    if (seen.has(id)) throw new Error(`duplicate archive entry name: ${name}`);
+    seen.add(id);
+    if (data.length > 0xffffffff) throw new Error(`archive entry too large: ${name}`);
+  }
+  return [...entries].sort(byName);
+}
+
 const byName = (a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0);
 
 /** Stored (uncompressed) zip. `mode` (e.g. 0o755) is recorded as Unix permissions so launchers stay executable. */
 export function makeZip(entries) {
-  const sorted = [...entries].sort(byName);
+  const sorted = checkEntries(entries);
+  if (sorted.length > 0xffff) throw new Error('too many archive entries');
   const chunks = [];
   const central = [];
   let offset = 0;
@@ -54,6 +70,7 @@ export function makeZip(entries) {
     offset += local.length + nameB.length + data.length;
   }
   const cdSize = central.reduce((n, b) => n + b.length, 0);
+  if (offset + cdSize > 0xffffffff) throw new Error('archive too large');
   const end = Buffer.alloc(22);
   end.writeUInt32LE(0x06054b50, 0);
   end.writeUInt16LE(sorted.length, 8);
@@ -84,7 +101,7 @@ function tarHeader(name, size, mode) {
 /** ustar + gzip, byte-identical on every OS (gzip OS byte pinned to Unix). */
 export function makeTarGz(entries) {
   const parts = [];
-  for (const { name, data, mode } of [...entries].sort(byName)) {
+  for (const { name, data, mode } of checkEntries(entries)) {
     parts.push(tarHeader(name, data.length, mode ?? 0o644), data, Buffer.alloc((512 - (data.length % 512)) % 512));
   }
   parts.push(Buffer.alloc(1024));

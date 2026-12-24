@@ -54,6 +54,16 @@ class CreateProjectTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual((self.parent / "nested/my-plugin/README.md").read_text(), "My Plugin\n")
 
+    @unittest.skipIf(os.name == "nt", "POSIX permissions")
+    def test_generated_env_is_readable_by_the_owner_only(self):
+        (self.starter / ".env").write_text("OLD=1\n")
+        (self.starter / ".env").chmod(0o644)
+        result = self.run_create()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        env = self.destination / ".env"
+        self.assertEqual(stat.S_IMODE(env.stat().st_mode), 0o600)
+        self.assertNotIn("OLD=1", env.read_text())
+
     def test_valid_template_replacements_are_preserved(self):
         result = self.run_create()
         self.assertEqual(result.returncode, 0, result.stderr)

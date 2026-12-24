@@ -154,6 +154,20 @@ export async function readReceipt(path: string): Promise<Uint8Array> {
   return readBounded(path, LIMITS.maxInputBytes);
 }
 
+const exists = (path: string): Promise<boolean> => lstat(path).then(() => true, () => false);
+
+/**
+ * The receipt used when none is named: `<file>.ots`, or `<file>.upgraded.ots` when only that exists, as in the browser's
+ * batch pairing. With both, the plain one is used and `newer` names the other, because the names alone do not show that
+ * they belong to the same stamp.
+ */
+export async function defaultReceipt(file: string): Promise<{ path: string; newer?: string }> {
+  const plain = `${file}.ots`;
+  const upgraded = `${file}.upgraded.ots`;
+  if (!(await exists(upgraded))) return { path: plain };
+  return (await exists(plain)) ? { path: plain, newer: upgraded } : { path: upgraded };
+}
+
 /** Refuses up front anything already at an output path, a dangling link included. The write is exclusive as well. */
 export async function assertAbsent(path: string): Promise<void> {
   try {

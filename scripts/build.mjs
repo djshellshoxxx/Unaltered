@@ -219,6 +219,7 @@ COMMAND LINE (needs Node.js 22 or newer)
 
 OFFLINE HEADER COMPARISON (all systems; on Windows write .\\unaltered.cmd instead of ./unaltered)
   ./unaltered verify-offline <file> <receipt.ots> <height> <block-hash> <header.hex>
+  ./unaltered verify-offline <file> <receipt.ots> <report.json>   (a report you saved from a VERIFIED result)
   Add --json before the file name for machine-readable output.
   Supply a trusted height-to-hash mapping and an 80-byte Bitcoin header encoded as 160 hex characters in header.hex.
   Result MATCHED_TRUSTED_HEADER compares the receipt with your evidence without any network access.

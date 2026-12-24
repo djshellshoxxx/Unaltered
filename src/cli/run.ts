@@ -9,10 +9,10 @@ import { pairEvidenceFiles } from '../core/reports/batch-pair';
 import { createBatchReportJson, summarizeBatch } from '../core/reports/batch-report';
 import { verifyBatch } from '../core/reports/batch-verify';
 import { createEvidenceZip } from '../core/reports/evidence-zip';
-import { createVerificationReportJson } from '../core/reports/verification';
+import { createVerificationReportJson, parseSavedHeaderEvidence } from '../core/reports/verification';
 import { cleanCommand, stampCommand, upgradeCommand } from './client';
 import {
-  BATCH_SIZE, cliError, CONTROL_NAME, DUPLICATE_PATHS, EVIDENCE_LIMIT, hashFile, openRegular, readBounded, readReceipt,
+  BATCH_SIZE, cliError, CONTROL_NAME, defaultReceipt, DUPLICATE_PATHS, EVIDENCE_LIMIT, hashFile, openRegular, readBounded, readReceipt,
   safeError, throwIfAborted, writeNew,
 } from './files';
 import { lineSafe, options, printableName, type CliIO } from './text';
@@ -36,13 +36,15 @@ const USAGE = `unaltered <command>
   stamp <file>...             timestamp 1-50 files; writes <file>.ots (pending); never overwrites; uses the network
   upgrade <receipt.ots>...    fetch Bitcoin data for 1-50 receipts; writes <name>.upgraded.ots; not a verification
   clean <file> <out>          write a copy without hidden metadata (JPEG, PNG, WAV, MP3); never overwrites
-  verify <file> [receipt.ots] verify a receipt (default: <file>.ots)
-  batch <file>...             verify 1-50 files, each against <file>.ots, independently
+  verify <file> [receipt.ots] verify a receipt (default: <file>.ots, or <file>.upgraded.ots if only that exists)
+  batch <file>...             verify 1-50 files independently, each against its default receipt
   inspect <receipt.ots>       summarise a receipt offline; does not check the file or Bitcoin
   evidence <file> <receipt.ots> <out.zip>
                              write the browser's evidence ZIP (16 MiB limit); never overwrites; no verification
   verify-offline <file> <receipt.ots> <height> <block-hash> <header.hex>
                              compare with explicitly trusted header evidence; no network or chain check
+  verify-offline <file> <receipt.ots> <report.json>
+                             the same, with the header from a verification report you saved and trust
   --help, --version
 options, before the paths (not hash or evidence): --json prints JSON (verify: the browser's report format);
   -- ends options, so a following path may start with --
@@ -94,15 +96,22 @@ function bitcoinLine(report: VerifyReport): string {
   return report.bitcoin ? `bitcoin block ${report.bitcoin.height}, ${report.bitcoin.blockTimeUtc} (no later than about this time)\nsources: ${report.bitcoin.sourcesAgreeing.join(', ')}\n` : '';
 }
 
+/** On stderr, so JSON output stays one document. */
+function newerNote(newer: string | undefined, io: CliIO): void {
+  if (newer !== undefined) io.err(`note: ${lineSafe(newer) ? newer : 'an upgraded receipt'} also exists and was not checked; name it to check it\n`);
+}
+
 async function verifyCommand(args: readonly string[], io: CliIO, signal?: AbortSignal): Promise<number | null> {
   const parsed = options(args);
   if (!parsed || parsed.rest.length < 1 || parsed.rest.length > 2) return null;
   const [file, receipt] = parsed.rest as [string, string | undefined];
   // Receipt first, as in the browser: a missing or oversized receipt is reported before a long hash.
-  const ots = await readReceipt(receipt ?? `${file}.ots`);
+  const chosen = receipt === undefined ? await defaultReceipt(file) : { path: receipt };
+  const ots = await readReceipt(chosen.path);
   const { hex, digest } = await hashFile(file, signal);
   const report = await verify(digest, ots, verifyConfig(signal));
   throwIfAborted(signal);
+  if (report.state === 'PENDING') newerNote(chosen.newer, io);
   if (parsed.json) {
     io.out(createVerificationReportJson(hex, report));
     return EXIT[report.state];
@@ -119,12 +128,15 @@ async function batchCommand(args: readonly string[], io: CliIO, signal?: AbortSi
   const files = parsed.rest;
   if (files.length > BATCH_MAX) throw cliError(BATCH_SIZE);
   if (files.some((f) => !lineSafe(f) || !lineSafe(`${f}.ots`))) throw cliError(CONTROL_NAME);
-  let pairs: { fileName: string; receiptName: string }[];
   try {
-    pairs = pairEvidenceFiles(files, files.map((f) => `${f}.ots`));
+    pairEvidenceFiles(files, files.map((f) => `${f}.ots`));
   } catch {
     throw cliError(DUPLICATE_PATHS);
   }
+  const pairs = await Promise.all(files.map(async (fileName) => {
+    const { path, newer } = await defaultReceipt(fileName);
+    return { fileName, receiptName: path, newer };
+  }));
   const hexes = new Map<string, string>();
   // One set of explorer sources for the run: receipts that share a block ask each explorer for it once.
   const cfg = verifyConfig(signal);
@@ -154,6 +166,7 @@ async function batchCommand(args: readonly string[], io: CliIO, signal?: AbortSi
     }
     io.out(`summary: ${verified} verified, ${pending} pending, ${notVerified} not verified\n`);
   }
+  for (const r of results) if (r.status === 'PENDING') newerNote(r.input.newer, io);
   return notVerified > 0 ? 8 : pending > 0 ? 2 : 0;
 }
 
@@ -255,20 +268,34 @@ async function hashCommand(args: readonly string[], io: CliIO, signal?: AbortSig
   return code;
 }
 
+/** A saved report is a few KiB. */
+const MAX_REPORT_BYTES = 64 * 1024;
+
 async function offlineCommand(args: readonly string[], io: CliIO, signal?: AbortSignal): Promise<number | null> {
   const parsed = options(args);
-  if (!parsed || parsed.rest.length !== 5) return null;
-  const [file, receipt, height, hashHex, headerPath] = parsed.rest as [string, string, string, string, string];
-  if (!file || !receipt || !/^(?:0|[1-9][0-9]{0,9})$/.test(height) || !hashHex || !headerPath) return null;
-  const bytes = await readBounded(headerPath, 162); // 160 hex characters plus optional CRLF.
+  if (!parsed || parsed.rest.some((a) => !a)) return null;
+  const [file, receipt] = parsed.rest as [string, string];
   let evidence: TrustedHeaderEvidence;
-  try {
-    const hex = new TextDecoder('utf-8', { fatal: true }).decode(bytes).trim();
-    if (bytes.length > 162 || !/^[0-9a-fA-F]{160}$/.test(hex)) throw new Error('invalid header text');
-    evidence = { height: Number(height), hashHex, raw: fromHex(hex) };
-    checkTrustedHeader(evidence);
-  } catch {
-    io.err('error: invalid trusted header evidence\n'); return 7;
+  if (parsed.rest.length === 3) {
+    const bytes = await readBounded(parsed.rest[2]!, MAX_REPORT_BYTES);
+    try {
+      if (bytes.length > MAX_REPORT_BYTES) throw new UnalteredError('INPUT_INVALID', 'This is not a valid Unaltered verification report.');
+      evidence = parseSavedHeaderEvidence(new TextDecoder().decode(bytes));
+    } catch (e) {
+      io.err(`error: ${e instanceof UnalteredError ? e.message : 'The report could not be read.'}\n`); return 7;
+    }
+  } else {
+    const [, , height, hashHex, headerPath] = parsed.rest as [string, string, string, string, string];
+    if (parsed.rest.length !== 5 || !/^(?:0|[1-9][0-9]{0,9})$/.test(height)) return null;
+    const bytes = await readBounded(headerPath, 162); // 160 hex characters plus optional CRLF.
+    try {
+      const hex = new TextDecoder('utf-8', { fatal: true }).decode(bytes).trim();
+      if (bytes.length > 162 || !/^[0-9a-fA-F]{160}$/.test(hex)) throw new Error('invalid header text');
+      evidence = { height: Number(height), hashHex, raw: fromHex(hex) };
+      checkTrustedHeader(evidence);
+    } catch {
+      io.err('error: invalid trusted header evidence\n'); return 7;
+    }
   }
   const ots = await readReceipt(receipt);
   const { hex, digest } = await hashFile(file, signal);
