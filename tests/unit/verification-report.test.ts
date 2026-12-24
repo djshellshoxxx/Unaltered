@@ -1,9 +1,10 @@
 import { sha256 } from '@noble/hashes/sha2.js';
+import fc from 'fast-check';
 import { describe, expect, it } from 'vitest';
 import { toHex } from '../../src/core/bytes';
 import { UnalteredError } from '../../src/core/errors';
 import { serializeProof } from '../../src/core/ots/codec';
-import { verifyWithTrustedHeader } from '../../src/core/ots/trusted-header';
+import { verifyWithTrustedHeader, type TrustedHeaderEvidence } from '../../src/core/ots/trusted-header';
 import { verify } from '../../src/core/ots/verify';
 import { createVerificationReportJson, parseSavedHeaderEvidence } from '../../src/core/reports/verification';
 import { makeHeader } from '../helpers/chain';
@@ -122,6 +123,26 @@ describe('saved report as offline header evidence', () => {
       ...[undefined, null, 'mempool.space', [], ['mempool.space'], ['mempool.space', 'mempool.space'], ['mempool.space', 1], ['mempool.space', ''], { length: 2 }].map((v) => (r: any) => { r.bitcoin.sourcesAgreeing = v; }),
     ];
     for (const edit of edits) refuses(await changed(edit));
+  });
+
+  it('accepts nothing but a self-consistent header, whatever value is replaced', async () => {
+    const report = JSON.parse(await saved());
+    const paths = [...Object.keys(report).map((k) => [k]), ...Object.keys(report.bitcoin).map((k) => ['bitcoin', k])];
+    fc.assert(fc.property(fc.constantFrom(...paths), fc.oneof(fc.jsonValue(), fc.nat(), fc.constantFrom(toHex(makeHeader(root, 1).raw), makeHeader(root, 1).hashHex)), ([a, b], value) => {
+      const copy = structuredClone(report);
+      if (b) copy[a!][b] = value;
+      else copy[a!] = value;
+      let evidence: TrustedHeaderEvidence;
+      try {
+        evidence = parseSavedHeaderEvidence(JSON.stringify(copy));
+      } catch (e) {
+        expect(e).toBeInstanceOf(UnalteredError);
+        return;
+      }
+      expect(copy.status).toBe('VERIFIED');
+      expect(evidence).toEqual({ height: copy.bitcoin.height, hashHex: header.hashHex, raw: header.raw });
+    }), { seed: 20261224, numRuns: 2000 });
+    fc.assert(fc.property(fc.oneof(fc.json(), fc.string()), (text) => { expect(() => parseSavedHeaderEvidence(text)).toThrow(UnalteredError); }), { seed: 20261224, numRuns: 1000 });
   });
 
   it('refuses text that is not one report', async () => {
