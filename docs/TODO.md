@@ -1,8 +1,18 @@
 # TODO
 
-## Current continuation — 2026-11-19
+## Current continuation: 2026-12-24
 
-Authoritative status: [consolidation and qualification record](handoff/CONSOLIDATION-20261119.md),
+Status, branch and pull request dispositions, open qualification and owner decisions:
+[consolidation record](handoff/CONSOLIDATION-20261224.md). The sections below are historical where they disagree.
+
+- [x] Compare every open pull request and unmerged branch with main and recover what was missing.
+- [x] Bring the command line, batch, offline check, cleaning and QR recovery flows to completion.
+- [ ] Complete the physical QR, Safari, Tor Browser, screen-reader and native Spanish checks.
+- [ ] Decide the owner questions listed in the record.
+
+## Continuation of 2026-11-19
+
+Status at that time: [consolidation and qualification record](handoff/CONSOLIDATION-20261119.md),
 [PR96](https://github.com/djshellshoxxx/Unaltered/pull/96). Older dated checklists below are historical.
 
 - [x] Reconcile all 94 remote branches and recover the applicable missing Pages/cloud-guard changes.

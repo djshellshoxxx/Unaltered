@@ -45,7 +45,7 @@ Let anyone prove that a specific file existed, byte for byte, **before** a given
 
 ### FR-1 Local hashing
 - The app MUST compute SHA-256 of the selected file entirely on the device.
-- Hashing MUST run in a Web Worker, reading the `Blob` in chunks (default 4 MiB) using the incremental API (`sha256.create().update(chunk)...digest()`), so memory use does not scale with file size.
+- Hashing MUST run in a Web Worker, reading the `Blob` in chunks (default 4 MiB) using the library's incremental API (`create().update(chunk)...digest()`), so memory use does not scale with file size.
 - The UI MUST show progress and allow cancel (`AbortSignal`).
 - **Acceptance:** output equals `sha256sum` for all vectors in `tests/vectors/sha256.json`; a 2 GiB file hashes with peak extra memory below 200 MiB (measured in CI browser test); main thread never blocked for more than 50 ms.
 - For files up to 64 MiB the app SHOULD also compute the digest with `crypto.subtle.digest` and MUST abort with an internal-error message if the two results differ (runtime differential check).
@@ -177,6 +177,7 @@ src/
     errors.ts              typed error taxonomy
     hash/hasher.ts         main-thread API; spawns worker
     hash/hasher.worker.ts  streaming SHA-256
+    hash/file-sha256.ts    the library's SHA-256 with its state in typed words (speed only)
     ots/types.ts           Op, Attestation, Timestamp, ProofStatus
     ots/codec.ts           parse/serialise .ots (bounded, no recursion on untrusted depth)
     ots/ops.ts             append/prepend/sha256 ops
