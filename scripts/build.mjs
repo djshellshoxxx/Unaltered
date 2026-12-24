@@ -292,18 +292,21 @@ const cmdWrapper = `@echo off
 rem Runs the Unaltered command line that sits next to this file. Needs Node.js 22 or newer.
 setlocal DisableDelayedExpansion
 set "NoDefaultCurrentDirectoryInExePath=1"
+set "unaltered_stop="
 node.exe -e "${nodeCheck}" >nul 2>nul
 if errorlevel 9009 goto missing
 if not "%errorlevel%"=="0" goto unusable
 goto run
 :missing
 echo ${noNode.replaceAll('"', "'")} 1>&2
-exit /b 1
+goto stop
 :unusable
 echo ${oldNode.replaceAll('"', "'")} 1>&2
-exit /b 1
+:stop
+set "unaltered_stop=1"
 :run
-node.exe "%~dp0${cliName}" %*
+rem Both ends share this last line: after an "exit /b 1" the prompt can still take the run for a success.
+if defined unaltered_stop ("%ComSpec%" /d /c exit 1) else node.exe "%~dp0${cliName}" %*
 `;
 // Symlinks are followed by hand (`readlink -f` is not on every macOS), so a link in ~/.local/bin works.
 const shWrapper = `#!/bin/sh

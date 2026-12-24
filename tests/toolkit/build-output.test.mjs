@@ -314,6 +314,7 @@ for (const [label, file, line] of [
   ['Function() called without new in the hashing worker', 'src/core/hash/hasher.worker.ts', "(globalThis as Record<string, unknown>).probe = Function('return this')();"],
   ['an indirect eval in the hashing worker', 'src/core/hash/hasher.worker.ts', "(globalThis as Record<string, unknown>).probe = (0, eval)('6*7');"],
   ['an indirect eval in the QR scan worker', 'src/core/archive/qr-scan.worker.ts', "(globalThis as Record<string, unknown>).probe = (0, eval)('6*7');"],
+  ['an indirect eval in the cleaning worker', 'src/core/strip/media.worker.ts', "(globalThis as Record<string, unknown>).probe = (0, eval)('6*7');"],
   ['an indirect eval in the page script', 'src/main.ts', "(globalThis as Record<string, unknown>).probe = (0, eval)('6*7');"],
   // The old gate skipped "string literals" by quote matching, lost track at a quote inside another literal, and missed
   // even this at the end of the page script.
@@ -324,7 +325,8 @@ for (const [label, file, line] of [
     const r = build((dir) => appendFileSync(join(dir, file), `\n${line}\n`));
     assert.notEqual(r.status, 0, `build succeeded: ${r.output}`);
     // The page script carries the worker sources, so only the named bundle shows that the worker itself was scanned.
-    const bundle = file === 'src/cli/main.ts' ? `unaltered-cli-${version}.mjs` : file;
+    // QR scanning ships inside the cleaning worker's bundle (ADR-016).
+    const bundle = { 'src/cli/main.ts': `unaltered-cli-${version}.mjs`, 'src/core/archive/qr-scan.worker.ts': 'src/core/strip/media.worker.ts' }[file] ?? file;
     assert.ok(r.output.includes(`eval found in bundle: ${bundle}`), r.output);
     assert.equal(existsSync(join(r.dist, 'SHA256SUMS')), false);
   });
@@ -430,7 +432,9 @@ test('unaltered.cmd has CRLF line ends and does not expand arguments twice or se
   const raw = packages[0].files.get('unaltered.cmd').toString('utf8');
   assert.doesNotMatch(raw, /(?<!\r)\n/);
   const lines = raw.trimEnd().split('\r\n');
-  assert.equal(lines.at(-1), `node.exe "%~dp0${cliName}" %*`); // last line: its exit code is the script's
+  // The last line's exit code is the script's, also for && and ||. No parentheses may enclose %*: an argument can hold one.
+  assert.equal(lines.at(-1), `if defined unaltered_stop ("%ComSpec%" /d /c exit 1) else node.exe "%~dp0${cliName}" %*`);
+  assert.ok(!lines.some((l) => /^\s*exit\b/i.test(l)));
   assert.ok(lines.includes('setlocal DisableDelayedExpansion'));
   assert.ok(lines.includes('set "NoDefaultCurrentDirectoryInExePath=1"'));
   assert.ok(!lines.some((l) => /^\s*call\b/i.test(l)));
@@ -459,6 +463,8 @@ test('unaltered.cmd takes the failure branch of && and || when it fails', { skip
   const noNodeEnv = Object.fromEntries(Object.entries(process.env).filter(([key]) => key.toUpperCase() !== 'PATH'));
   noNodeEnv.PATH = join(process.env.SystemRoot, 'System32');
   assert.match(branch(noNodeEnv), /took-failure/, 'no node on PATH');
+  const stale = spawnSync(process.env.ComSpec, ['/d', '/s', '/c', `""${join(dir, 'unaltered.cmd')}" x"`], { encoding: 'utf8', env: { ...process.env, unaltered_stop: '1' }, windowsVerbatimArguments: true });
+  assert.equal(stale.status, 7, 'an inherited variable does not stop the command line');
 });
 
 test('the command-line wrapper runs the packaged CLI for real', { skip: !posix }, () => {
