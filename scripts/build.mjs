@@ -14,6 +14,7 @@ import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { makeTarGz, makeZip } from './lib/archive.mjs';
+import { withoutKanjiText } from './lib/qr-decoder.mjs';
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const dist = join(root, 'dist');
@@ -32,7 +33,7 @@ const noble = JSON.parse(read('node_modules/@noble/hashes/package.json'));
 if (noble.version !== pkg.dependencies['@noble/hashes']) throw new Error('installed hash dependency differs from its exact manifest pin');
 const qr = JSON.parse(read('node_modules/jsqr/package.json'));
 if (qr.version !== pkg.dependencies.jsqr) throw new Error('installed QR decoder differs from its exact pin');
-const notices = `Unaltered\n${read('LICENSE')}\n@noble/hashes ${noble.version}\n${read('node_modules/@noble/hashes/LICENSE')}\njsQR ${qr.version}\n${read('node_modules/jsqr/LICENSE')}\nProject Nayuki QR generator\n${read('src/vendor/qrcodegen-LICENSE.txt')}`;
+const notices = `Unaltered\n${read('LICENSE')}\n@noble/hashes ${noble.version}\n${read('node_modules/@noble/hashes/LICENSE')}\njsQR ${qr.version} (changed by Unaltered: the Shift JIS table for Kanji text is left out)\n${read('node_modules/jsqr/LICENSE')}\nProject Nayuki QR generator\n${read('src/vendor/qrcodegen-LICENSE.txt')}`;
 if (notices.includes('*/')) throw new Error('a license notice cannot be embedded safely in a JavaScript comment');
 const licenseBanner = `/*! Unaltered and dependency licenses\n\n${notices}\n*/`;
 
@@ -64,6 +65,10 @@ function csp({ scriptSrc, styleSrc, workerSrc }) {
 // ---- bundles --------------------------------------------------------------------------------------------------
 // Every bundle built here is recorded for the SR-4 gate, so a new worker cannot be left out of it.
 const bundles = [];
+const slimQrDecoder = {
+  name: 'qr-decoder-without-kanji-text',
+  setup: (b) => b.onLoad({ filter: /[\\/]jsqr[\\/]dist[\\/]jsQR\.js$/ }, ({ path }) => ({ contents: withoutKanjiText(readFileSync(path, 'utf8').replace(/\r\n?/g, '\n')) })),
+};
 // Worker sources are inlined into main.js, so their notices ride on main.js's banner: a further copy costs between
 // 0.2 and 6 KiB gzip, by how far it lands from another. The hash worker keeps its own, which the license contract
 // (distributed-license.test.ts) reads.
@@ -82,6 +87,7 @@ async function bundle(entry, define) {
     banner: noticed.has(entry) ? { js: licenseBanner } : {},
     charset: 'ascii',
     sourcemap: false,
+    plugins: [slimQrDecoder],
     define,
     // Only orders the modules; no code uses an undeclared name that this one exports. gzip looks back 32 KiB: with the
     // cleaners first, the page's copy directly follows the worker's (the end of the source inlined in hasher.ts), which
