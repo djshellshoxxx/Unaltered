@@ -24,7 +24,8 @@ export interface ArchivalCertificateView {
 
 /** Reused by Stamp and Verify; encoding is never submitted to a remote service. */
 export function archivalCertificateControls(readReceipt: () => Promise<Uint8Array>,
-  verified?: { receiptSha256: string; fileSha256: string; bitcoin: NonNullable<CertificateContext['verifiedBitcoin']> }): ArchivalCertificateView {
+  verified?: { receiptSha256: string; fileSha256: string; bitcoin: NonNullable<CertificateContext['verifiedBitcoin']> },
+  onSaved?: () => void): ArchivalCertificateView {
   let preference: QrPreference = 'auto';
   let paper: QrPaper = 'a4';
   let includeLabel = false;
@@ -112,7 +113,7 @@ export function archivalCertificateControls(readReceipt: () => Promise<Uint8Arra
       const printButton = el('button', { type: 'button', class: 'button', onclick: () => window.print() }, t('archive.print'));
       const closeButton = el('button', { type: 'button', class: 'button', onclick: () => close() }, t('archive.close'));
       const digitalReceipt = downloadLink(t('archive.saveDigital'), 'unaltered-receipt.ots', bytes,
-        'application/octet-stream', undefined, { owner: previewRoot, key: 'original-receipt' });
+        'application/octet-stream', onSaved, { owner: previewRoot, key: 'original-receipt' });
       const digitalAdvice = el('strong', {}, t('archive.digitalFirst'));
       const digitalExplanation = el('span', {}, ' ' + t('archive.digitalHelp'));
       const digitalGuidance = el('p', { class: 'archival-digital-guidance' }, digitalAdvice, digitalExplanation);

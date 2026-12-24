@@ -1,13 +1,12 @@
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
-import AxeBuilder from '@axe-core/playwright';
 import { expect, test, type Page } from '@playwright/test';
 import { concat, fromHex, groupHex } from '../../src/core/bytes';
 import { serializeTree } from '../../src/core/ots/codec';
 import { LIVENESS_CANARIES } from '../../src/core/ots/liveness';
 import { makeJpeg } from '../helpers/images';
-import { bytesOf, cspViolations, installNetwork, sha256hex, watchViolations } from './helpers';
+import { axeViolations, bytesOf, cspViolations, installNetwork, sha256hex, watchViolations } from './helpers';
 
 const NOTE = bytesOf('hello e2e');
 const NOTE_HEX = sha256hex(NOTE);
@@ -605,8 +604,7 @@ test.describe('accessibility (WCAG 2.2 AA)', () => {
     test(`axe: ${view}`, async ({ page }) => {
       await page.goto(`/index.html#${view}`);
       await page.waitForSelector(`#${view} h2`);
-      const r = await new AxeBuilder({ page }).withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag22aa']).analyze();
-      expect(r.violations.map((v) => `${v.id}: ${v.nodes.map((n) => n.target.join(' ')).join(' | ')}`)).toEqual([]);
+      expect(await axeViolations(page)).toEqual([]);
     });
   }
 

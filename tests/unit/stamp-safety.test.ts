@@ -357,7 +357,7 @@ describe('a file too large to clean can still be stamped as it is', () => {
     expect(linkNamed('big.jpg.ots')).toBeDefined();
   });
 
-  it.each([['song.flac', [0x66, 0x4c, 0x61, 0x43, 0, 0, 0, 0x22]], ['song.aac', [0xff, 0xf1, 0x50, 0x80, 0, 0, 0, 0]]] as const)('%s behind an ID3 tag: shows why and asks, not "damaged"', async (name, audio) => {
+  it.each([['song.flac', [0x66, 0x4c, 0x61, 0x43, 0, 0, 0, 0x22]], ['song.aac', [0xff, 0xf1, 0x50, 0x80, 0x20, 0x1f, 0xfc, 0]]] as const)('%s behind an ID3 tag: shows why and asks, not "damaged"', async (name, audio) => {
     const emptyId3 = [0x49, 0x44, 0x33, 3, 0, 0, 0, 0, 0, 0];
     await add(new File([Uint8Array.from([...emptyId3, ...audio])], name));
     const card = cards()[0]!;

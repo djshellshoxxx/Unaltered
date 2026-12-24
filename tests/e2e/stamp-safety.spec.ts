@@ -41,6 +41,22 @@ test('an unsaved receipt is asked about before Remove, reload and Settings chang
   expect(violations.list).toEqual([]);
 });
 
+test('a receipt saved from the QR certificate preview counts as saved', async ({ page, context }) => {
+  await installNetwork(context);
+  await page.goto('/index.html#stamp');
+  await addNote(page);
+  await page.getByRole('button', { name: 'Create receipt' }).click();
+  await page.getByRole('button', { name: 'Preview QR certificate' }).click();
+  await Promise.all([page.waitForEvent('download'), page.getByRole('link', { name: 'Save digital receipt (.ots)' }).click()]);
+  await page.locator('.archival-preview').getByRole('button', { name: 'Close certificate preview' }).click();
+  const questions: string[] = [];
+  page.on('dialog', (dialog) => { questions.push(dialog.type()); void dialog.accept(); });
+  await page.locator('.item .item-head').getByRole('button', { name: 'Remove', exact: true }).click();
+  await expect(page.locator('.item')).toHaveCount(0);
+  await page.reload();
+  expect(questions).toEqual([]);
+});
+
 test('keyboard focus waits at the result, then goes to the new receipt, and a held Enter does nothing more', async ({ page, context }) => {
   const chain = await installNetwork(context);
   let release!: () => void;

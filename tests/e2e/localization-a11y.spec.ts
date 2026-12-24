@@ -1,7 +1,6 @@
-import AxeBuilder from '@axe-core/playwright';
 import { readFile } from 'node:fs/promises';
 import { expect, test, type BrowserContext, type Page } from '@playwright/test';
-import { installNetwork } from './helpers';
+import { axeViolations, installNetwork } from './helpers';
 
 // Spanish (longer text than English), a narrow phone, results on screen: the state the empty-page checks never see.
 const LONG = `${'informe_definitivo_muy_largo_'.repeat(5)}.txt`;
@@ -31,8 +30,7 @@ async function expectAccessible(page: Page, view: string): Promise<void> {
     return bad;
   });
   expect(small, `${view}: targets under 44px`).toEqual([]);
-  const axe = await new AxeBuilder({ page }).withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag22aa']).analyze();
-  expect(axe.violations.map((v) => `${v.id}: ${v.nodes.map((n) => n.target.join(' ')).join(' | ')}`), `${view}: axe`).toEqual([]);
+  expect(await axeViolations(page), `${view}: axe`).toEqual([]);
 }
 
 for (const width of [360, 320]) {
@@ -84,8 +82,9 @@ test('forced colors keep the current view and expandable summaries distinguishab
   expect(await page.locator('#about details.l2 summary').evaluate((n) => getComputedStyle(n).display)).toBe('list-item');
 });
 
-test('the About copy button announces its outcome', async ({ page, context }) => {
-  await context.grantPermissions(['clipboard-read', 'clipboard-write']);
+test('the About copy button announces its outcome', async ({ page }) => {
+  // The browsers do not share names for the clipboard permissions, and the announcement does not depend on them.
+  await page.addInitScript(() => Object.defineProperty(navigator, 'clipboard', { value: { writeText: () => Promise.resolve() } }));
   await page.goto('/index.html#about');
   await page.locator('#about details.l2 summary').click();
   await page.getByRole('button', { name: 'Copy', exact: true }).click();

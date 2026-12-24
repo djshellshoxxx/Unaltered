@@ -122,6 +122,11 @@ export function mountStamp(root: HTMLElement): StampView {
     else window.removeEventListener('beforeunload', holdPage);
   }
 
+  function markSaved(it: Item): void {
+    it.downloadedReceipt = true;
+    guardUnsaved();
+  }
+
   const receiptFor = (it: Item): string => receiptName(it.copyName ?? it.file.name);
 
   const freeCopyName = (it: Item, format: Parameters<typeof uniqueCopyName>[1]): string =>
@@ -353,14 +358,11 @@ export function mountStamp(root: HTMLElement): StampView {
       if (it.certificate?.receipt !== it.proof) {
         it.certificate?.view.dispose();
         const receipt = it.proof;
-        it.certificate = { receipt, view: archivalCertificateControls(async () => receipt) };
+        it.certificate = { receipt, view: archivalCertificateControls(async () => receipt, undefined, () => markSaved(it)) };
       }
       it.certificate.view.relabel();
       const name = receiptFor(it);
-      const link = downloadLink(t('stamp.downloadReceipt', { name }), name, it.proof, 'application/octet-stream', () => {
-        it.downloadedReceipt = true;
-        guardUnsaved();
-      }, { owner: it, key: 'receipt' });
+      const link = downloadLink(t('stamp.downloadReceipt', { name }), name, it.proof, 'application/octet-stream', () => markSaved(it), { owner: it, key: 'receipt' });
       link.setAttribute('data-key', 'receipt');
       kids.push(
         el(
