@@ -36,6 +36,9 @@ export function parseHeader(raw: Uint8Array): BlockHeader {
   };
 }
 
+/** Block time as reports show it: UTC, whole seconds. */
+export const blockTimeUtc = (header: BlockHeader): string => new Date(header.time * 1000).toISOString().replace('.000Z', 'Z');
+
 const HEX64 = /^[0-9a-f]{64}$/;
 const HEX160 = /^[0-9a-f]{160}$/;
 
@@ -63,10 +66,12 @@ export function esploraSource(baseUrl: string, net?: Partial<NetPolicy>): Header
   };
 }
 
-export type QuorumOutcome =
+/** `failures`: the sources that gave no usable answer. */
+export type QuorumOutcome = { failures: string[] } & (
   | { state: 'agreed'; header: BlockHeader; agreeing: string[] }
   | { state: 'disagree'; groups: { ids: string[]; hashHex: string }[] }
-  | { state: 'unreachable'; got: number; need: number; failures: string[] };
+  | { state: 'unreachable'; got: number; need: number }
+);
 
 /** FR-7 step 5 and ADR-006: agreement always needs at least this many independent sources. */
 export const MIN_INDEPENDENT_SOURCES = 2;
@@ -100,7 +105,7 @@ export async function headerQuorum(
     if (g) g.ids.push(o.id);
     else groups.push({ raw: o.raw, ids: [o.id] });
   }
-  if (groups.length > 1) return { state: 'disagree', groups: groups.map((g) => ({ ids: g.ids, hashHex: parseHeader(g.raw).hashHex })) };
+  if (groups.length > 1) return { state: 'disagree', failures, groups: groups.map((g) => ({ ids: g.ids, hashHex: parseHeader(g.raw).hashHex })) };
   if (ok.length < need || groups.length === 0) return { state: 'unreachable', got: ok.length, need, failures };
-  return { state: 'agreed', header: parseHeader(groups[0]!.raw), agreeing: groups[0]!.ids };
+  return { state: 'agreed', failures, header: parseHeader(groups[0]!.raw), agreeing: groups[0]!.ids };
 }

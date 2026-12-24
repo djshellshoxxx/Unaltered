@@ -1,7 +1,7 @@
 // Offline evidence comparison, distinct from explorer quorum and full-node/chain verification.
 import { equalBytes, toHex } from '../bytes';
 import { UnalteredError, safeMessage } from '../errors';
-import { parseHeader, type BlockHeader } from './bitcoin';
+import { blockTimeUtc, parseHeader, type BlockHeader } from './bitcoin';
 import { collectAttestations, parseProof } from './codec';
 import { LIMITS } from './types';
 
@@ -58,7 +58,6 @@ export function verifyWithTrustedHeader(fileDigest: Uint8Array, ots: Uint8Array,
   }
   return {
     ...report('MATCHED_TRUSTED_HEADER', 'The file and receipt match the supplied header. Chain membership and height remain trusted inputs; Bitcoin consensus is not checked.'),
-    bitcoin: { height: evidence.height, hashHex: header.hashHex,
-      blockTimeUtc: new Date(header.time * 1000).toISOString().replace('.000Z', 'Z') },
+    bitcoin: { height: evidence.height, hashHex: header.hashHex, blockTimeUtc: blockTimeUtc(header) },
   };
 }

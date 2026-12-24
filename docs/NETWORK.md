@@ -210,7 +210,9 @@ which is what OpenTimestamps commits to) and the time (bytes 68-72, little-endia
 whose double-SHA-256 does not equal the hash the explorer claimed. The parser is tested against the real Bitcoin genesis block header
 (`tests/unit/ots-flow.test.ts`).
 
-Explorer lookups use the same single retry as submissions.
+Explorer lookups use the same single retry as submissions. Each block height is looked up once per verification: the
+earliest claimed block first, and the others, together, only if that one does not verify. The report names the explorers
+that failed (`sourcesFailed`) or groups those that contradict each other (`sourcesDisagreeing`); neither changes the verdict.
 
 ## 3. Live results
 
