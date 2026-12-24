@@ -1,3 +1,5 @@
+> Superseded: [CONSOLIDATION-20261224.md](CONSOLIDATION-20261224.md) replaces the open items below where they disagree.
+
 # Consolidation and continuation — 2026-11-19
 
 This is the current continuation record for [PR96](https://github.com/djshellshoxxx/Unaltered/pull/96),

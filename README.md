@@ -53,7 +53,10 @@ npm run build        # dist/: single-file offline HTML, multi-file site, CLI, Wi
 |---|---|---|
 | Windows | `unaltered-<version>.zip` | double-click `Open-Unaltered.cmd` |
 | Linux | `unaltered-<version>-linux.tar.gz` | `sh open-unaltered.sh` |
-| macOS | `unaltered-<version>-macos.zip` | right-click `Open-Unaltered.command` > Open (first time) |
+| macOS | `unaltered-<version>-macos.zip` | open `unaltered-<version>.html` in a browser (launcher: see below) |
+
+On macOS, `Open-Unaltered.command` only opens that file. To use it on macOS 15 or later, try to open it once, then choose
+System Settings > Privacy & Security > Open Anyway (shown for about an hour). On older macOS, right-click it > Open.
 
 ## Command line
 

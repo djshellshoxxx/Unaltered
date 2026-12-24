@@ -1,12 +1,15 @@
-# Current consolidation — 2026-11-19
+# Present position: 2026-12-24
 
-Continue from [the current consolidation and qualification record](docs/handoff/CONSOLIDATION-20261119.md)
-and [PR96](https://github.com/djshellshoxxx/Unaltered/pull/96). Four fresh sets of code, bug and security workers
-completed the recovered fixes, subsequent lifecycle/configuration repairs, branch reconciliation and supported
-dependency update. The [94-branch ledger](docs/handoff/BRANCH-LEDGER-20261119.md) preserves each disposition.
+Continue from [the December consolidation record](docs/handoff/CONSOLIDATION-20261224.md). It has the pull request and
+branch dispositions, the remaining work and the owner decisions. The product version is 0.3.1. Physical QR print and scan,
+Safari, Tor Browser, screen-reader and native Spanish checks, signing and an independent audit are still open.
 
-The current record supersedes completion and active-branch claims in the historical sections below. Local checks,
-published-source identity, hosted qualification and external release controls are recorded separately there.
+The sections below are historical.
+
+# Historical consolidation: 2026-11-19
+
+[Record](docs/handoff/CONSOLIDATION-20261119.md), [94-branch ledger](docs/handoff/BRANCH-LEDGER-20261119.md).
+[PR96](https://github.com/djshellshoxxx/Unaltered/pull/96) was merged on 2026-11-23.
 
 # Historical hard-problems run — 2026-11-11 UTC
 
@@ -17,20 +20,20 @@ items are in the 2026-11-11 section of [docs/TODO.md](docs/TODO.md). PR backlog:
 signed. Calendars and explorers were unreachable from this container, so the liveness canary is qualified with mocks
 and recorded evidence only.
 
-# Active autonomous checkpoint — 2026-11-05 UTC
+# Historical autonomous checkpoint: 2026-11-05 UTC
 
 Continue from [the incremental development handoff](docs/handoff/AUTONOMOUS-DEVELOPMENT-LATEST.md)
 and [draft PR51](https://github.com/djshellshoxxx/Unaltered/pull/51). Recovered work is preserved
 in the isolated development checkout; the original main checkout and lockfile edit are intact.
 Older handoffs below remain history. No merge, production release or deployment occurred.
 
-# Active continuous development — 2026-11-04 UTC
+# Historical continuous development: 2026-11-04 UTC
 
 Branch: `codex/recover-qualify-20261104`. See [continuous progress and publication handoff](docs/CONTINUOUS_PROGRESS_20261104.md)
 for current source/remote distinctions, fixes, tests and remaining gates. Preserve earlier bundles and the main
 checkout's lockfile edits. Sections below describe historical integration runs.
 
-# Historical consolidation run — 2026-11-04, second pass (UTC)
+# Historical consolidation run: 2026-11-04, second pass (UTC)
 
 > Merged forward on 2026-11-11: main later took this pass's code changes (the CI concurrency/timeout change and
 > `tests/unit/hash-cancel-residual.test.ts`) as identical patches, and raised the 2 GiB job timeouts to 40 minutes.
@@ -88,8 +91,7 @@ R1 Bob/Finney residuals; Q7 Trusted Types decision and Tor Browser testing; scre
 passes; independent audit and second-person rebuild; signing (REL-5) and OPS-1..6; domain (Q5) and legal review
 (LEGAL-1); decision on PR41/PR42 automation; merge of PR48 to main.
 
-# Current integration run — 2026-11-04 (UTC)
-# Historical integration run — 2026-11-04 (UTC)
+# Historical integration run: 2026-11-04 (UTC)
 
 - **Candidate:** draft [PR47](https://github.com/djshellshoxxx/Unaltered/pull/47), branch `claude/funny-lamport-2jfc0e`,
   base main `1b6dd91`.
@@ -179,7 +181,7 @@ Tor/Q7, R1 Bob/Finney, legal/domain) is listed with the smallest unblocking acti
 
 ---
 
-# Current continuation — 2026-11-04 UTC
+# Historical continuation: 2026-11-04 UTC
 
 Latest recovery: [recovery progress and restart handoff](docs/RECOVERY_PROGRESS_20261104.md), branch
 `codex/recover-qualify-20261104`. This retains the candidate below and adds new regression-backed hardening and
@@ -189,7 +191,7 @@ See [the autonomous consolidation handoff](docs/AUTONOMOUS_HANDOFF_20261104.md) 
 selected PR47/48/49 integration, new verified fixes, local results, environment blockers and publication recovery.
 No production release or merge occurred. Older sections below are historical evidence.
 
-# Current consolidation — 2026-10-30 (America/Los_Angeles)
+# Historical consolidation: 2026-10-30 (America/Los_Angeles)
 
 Current publication addendum: [final handoff and raw evidence](docs/FINAL_HANDOFF_20261030.md).
 

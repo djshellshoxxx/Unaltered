@@ -50,7 +50,7 @@ Decide now whether maintainers are pseudonymous. If yes, decide **before the fir
 ## 5. CI/CD hardening
 
 1. **[MUST]** Workflows declare `permissions: contents: read` by default; elevate per job only when needed.
-2. **[MUST]** Pin third-party GitHub Actions by full commit SHA (not tags), with a comment naming the version. (`TODO CI-2`: the initial workflow uses version tags only because SHAs were not verified while writing; replace before the first release.)
+2. **[MUST]** Pin third-party GitHub Actions by full commit SHA (not tags), with a comment naming the version.
 3. **[MUST]** Never use `pull_request_target` with checkout of untrusted code. No secrets exposed to forked PRs.
 4. **[MUST]** Run secret scanning (e.g., gitleaks) in CI and as push protection on GitHub.
 5. **[SHOULD]** Build twice in CI and compare hashes (reproducibility gate).

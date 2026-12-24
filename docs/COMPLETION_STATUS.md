@@ -1,25 +1,27 @@
 # Completion and validation record
 
-## Current continuation — 2026-11-19
+## Present position: 2026-12-24
 
-See [the current consolidation record](handoff/CONSOLIDATION-20261119.md) and
-[PR96](https://github.com/djshellshoxxx/Unaltered/pull/96). They supersede the active-candidate and completion
-claims in older dated sections below. Four sets of code, bug and security workers completed the recorded repairs
-and reviews; the 94-branch inventory, current dependency evidence and exact local validation are linked there.
-Hosted qualification of the final published source and external release controls remain explicit gates.
+[The December consolidation record](handoff/CONSOLIDATION-20261224.md) has the current status, remaining work and owner
+decisions. Version 0.3.1 is not released, signed or externally audited. The sections below are historical.
+
+## Historical continuation: 2026-11-19
+
+See [the November consolidation record](handoff/CONSOLIDATION-20261119.md).
+[PR96](https://github.com/djshellshoxxx/Unaltered/pull/96) was merged on 2026-11-23.
 
 ## Historical status links
 
-Current November5 recovery, published PR51, acceptance results and remaining gates:
+November 5 recovery, published PR51, acceptance results and gates at that time:
 [autonomous development checkpoint](handoff/AUTONOMOUS-DEVELOPMENT-LATEST.md).
 Older dated records below remain historical. No production release is claimed.
 
-Latest continuation: [continuous development ledger](CONTINUOUS_PROGRESS_20261104.md). It distinguishes local
+November 4 continuation: [continuous development ledger](CONTINUOUS_PROGRESS_20261104.md). It distinguishes local
 implementation, published-source evidence and release qualification; older sections below are historical.
 
-Current publication addendum: [final handoff and raw evidence](FINAL_HANDOFF_20261030.md).
+October 30 publication addendum: [final handoff and raw evidence](FINAL_HANDOFF_20261030.md).
 
-## Authoritative consolidation — 2026-10-30
+## Historical consolidation: 2026-10-30
 
 **Reviewable candidate; audit-preparation milestone incomplete.** [PR34](https://github.com/djshellshoxxx/Unaltered/pull/34),
 branch `codex/audit-preparation-20261030`, base `da9b0a3626e702381f2ad1d1b1d4cd3128fde2dd`, final source/test/workflow

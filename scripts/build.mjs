@@ -207,7 +207,10 @@ WINDOWS
 LINUX / MACOS
   To check that your copy is genuine, compare the archive you downloaded with the SHA256SUMS published with the release
   (signature: SHA256SUMS.sig): run sha256sum ${archive.linux} on Linux or shasum -a 256 ${archive.macos} on macOS.
-  Linux: run "sh open-unaltered.sh". macOS: right-click "Open-Unaltered.command" > Open (first time).
+  Linux: run "sh open-unaltered.sh".
+  macOS: open ${singleName} in a browser. "Open-Unaltered.command" only opens that file. To use it on macOS 15 or
+  later, try to open it once, then choose System Settings > Privacy & Security > Open Anyway (shown for about an hour).
+  On older macOS, right-click it > Open.
   "verify-checksums.sh" only compares this folder with the SHA256SUMS inside the same archive: it finds damaged or
   incomplete copies, not deliberate changes.
 

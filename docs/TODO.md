@@ -81,8 +81,8 @@ Still open:
   calendars are reachable (for example in the network-check CI job; the workflow edit is the owner's).
   Pending 404 CORS itself remains external.
 - [ ] **Owner:** decide whether to send `docs/proposals/OTS_SERVER_CORS.md` to the opentimestamps-server maintainers or operators.
-- [ ] **CI (owner, workflow edit):** install `tests/archival/requirements.txt` (hash-pinned) in `qr-qualification.yml` and
-  set `UNALTERED_QR_PYTHON`, so `qr-independent.spec.ts` runs on every commit. Without the decoder it skips.
+- [x] **CI:** `.github/workflows/qr-qualification.yml` installs `tests/archival/requirements.txt` (hash-pinned), sets
+  `UNALTERED_QR_PYTHON` and requires the decoder, so `qr-independent.spec.ts` runs on pull requests and pushes to `main`.
 - [ ] **Human QR evidence:** print on at least 2 real printers and recover with at least 2 phone cameras and a flatbed
   scanner. Also measure scan-worker robustness in Firefox and WebKit.
 - [x] **Small refactor:** export `symbolCandidates` from `qr-decode.ts` so the worker's near-copy `hasSymbolLikeArea` can go.
@@ -96,8 +96,8 @@ Still open:
   below the stated 16 MiB receipt cap. Reconcile the documented limits. (Verified 2026-12-03: the doc's "Resource bounds"
   section already states 4096 × 2873 = 11,767,808 bytes and the 16 MiB header ceiling is not transport capacity; this
   matches `src/core/archive/frames.ts` (MAX_FRAMES 4096, MAX_QR_BYTES 2953, HEADER 80, MAX_RECEIPT 16 MiB). No number changed.)
-- [ ] **Review the rest of the PR backlog:** #77/#78 doc edits, #65, and #71's remaining commits (see the ledger).
-  Another session is integrating #50, #52, #56–#58, #63, #65, #70, #72 and #73.
+- [x] **Review the rest of the PR backlog:** done in the [December record](handoff/CONSOLIDATION-20261224.md), which
+  lists what still needs an owner decision.
 
 ## Authoritative integration status — 2026-11-04
 
