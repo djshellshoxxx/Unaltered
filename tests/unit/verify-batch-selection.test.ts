@@ -126,8 +126,8 @@ describe('batch results', () => {
   });
 
   it('lets long file names wrap', () => {
-    // .item-name is the existing overflow-wrap rule; a phone screen must not scroll sideways (NFR-8).
-    expect(batch().classList.contains('item-name')).toBe(true);
+    // .wrap is the shared overflow-wrap rule; a phone screen must not scroll sideways (NFR-8).
+    expect(batch().classList.contains('wrap')).toBe(true);
   });
 
   it('retries only unreachable items, from the digests already computed', async () => {

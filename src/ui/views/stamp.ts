@@ -268,7 +268,7 @@ export function mountStamp(root: HTMLElement): StampView {
           { class: 'notice ok' },
           el('p', {}, t('stamp.cleanedNotice')),
           c.removed.length > 0 ? el('p', {}, t('stamp.removed'), ' ', c.removed.map((label) => coreText(label)).join('; ')) : el('p', {}, t('stamp.nothingRemoved')),
-          (c as { colorProfileRemoved?: boolean }).colorProfileRemoved ? el('p', {}, t('stamp.colorProfile')) : null,
+          c.colorProfileRemoved ? el('p', {}, t('stamp.colorProfile')) : null,
           el('p', { class: 'muted' }, t(c.format === 'wav' || c.format === 'mp3' ? 'stamp.limitsAudio' : 'stamp.limits')),
           downloadLink(t('stamp.downloadCleaned', { name: it.copyName ?? cleanedName(it.file.name, c.format) }), it.copyName ?? cleanedName(it.file.name, c.format), c.output, MIME[c.format], () => {
             it.downloadedCleaned = true;

@@ -236,15 +236,6 @@ export async function upgradeCommand(args: readonly string[], io: CliIO, signal?
   return failed ? 8 : pending ? 2 : 0;
 }
 
-/**
- * For a core that does not report colorProfileRemoved: PNG names the profile, but JPEG's APP2 label also covers
- * multi-picture data, so the ICC marker must be in the input as well.
- */
-function removedColorProfile(removed: readonly string[], input: Uint8Array): boolean {
-  if (removed.includes('Colour profile')) return true;
-  return removed.includes('Colour profile / multi-picture data (APP2)') && Buffer.from(input).includes('ICC_PROFILE\0');
-}
-
 export async function cleanCommand(args: readonly string[], io: CliIO, signal?: AbortSignal): Promise<number | null> {
   const parsed = options(args);
   if (!parsed || parsed.rest.length !== 2) return null;
@@ -262,10 +253,9 @@ export async function cleanCommand(args: readonly string[], io: CliIO, signal?: 
   // The type is read first so that a large file of an unsupported type is never loaded.
   const { kind, head } = await fileKind(file);
   let outcome: StripOutcome;
-  let input = head;
   if (!CLEANABLE.has(kind)) outcome = await stripMetadata(new Blob([head]), signal);
   else if (size > MAX_STRIP_BYTES) outcome = { kind: 'rejected', reason: 'The file is too large to clean (256 MiB limit).' };
-  else outcome = await stripMetadata(new Blob([(input = await readUnchanged(file, MAX_STRIP_BYTES))]), signal);
+  else outcome = await stripMetadata(new Blob([await readUnchanged(file, MAX_STRIP_BYTES)]), signal);
 
   if (outcome.kind !== 'cleaned') {
     if (parsed.json) io.out(JSON.stringify({ format: 'UNALTERED-CLEAN/1', status: outcome.kind.toUpperCase(), reason: outcome.reason }, null, 2) + '\n');
@@ -285,10 +275,10 @@ export async function cleanCommand(args: readonly string[], io: CliIO, signal?: 
   }
 
   const removed = outcome.removed.map(plain);
-  const colorProfileRemoved = (outcome as { colorProfileRemoved?: boolean }).colorProfileRemoved ?? removedColorProfile(outcome.removed, input);
+  const colorProfileRemoved = outcome.colorProfileRemoved === true;
   const notes: string[] = [];
   if (outcome.orientation !== undefined && outcome.orientation !== 1) notes.push('The original was stored rotated; the cleaned copy may be displayed differently.');
-  if (colorProfileRemoved) notes.push('A colour profile was removed; colours may look different.');
+  if (colorProfileRemoved) notes.push('Colour information was removed; colours may look different.');
   notes.push(`Only hidden metadata is removed. What the picture or recording itself shows or says is unchanged${colorProfileRemoved ? ', apart from how its colours may be displayed' : ''}.`);
   if (parsed.json) {
     io.out(JSON.stringify({ format: 'UNALTERED-CLEAN/1', status: 'CLEANED', type: outcome.format, output: out, sha256: digest, bytes: data.length, removed, orientation: outcome.orientation ?? null, colorProfileRemoved, notes }, null, 2) + '\n');

@@ -1,11 +1,12 @@
 // PNG allowlist rewriter (SPEC 8.2).
 import { concatParts } from '../bytes';
 import { crc32 } from '../crc32';
+import { inspectExif, mergeOrientation } from './exif';
 
 export { crc32 };
 
 export type PngResult =
-  | { kind: 'cleaned'; output: Uint8Array; removed: string[] }
+  | { kind: 'cleaned'; output: Uint8Array; removed: string[]; orientation?: number; colorProfileRemoved?: boolean }
   | { kind: 'unsupported'; reason: string }
   | { kind: 'rejected'; reason: string };
 
@@ -76,6 +77,9 @@ export function cleanPng(input: Uint8Array): PngResult {
   let colorType = -1;
   let bitDepth = 0;
   let paletteEntries = 0;
+  let profileDropped = false; // an ICC profile, or cICP that is not sRGB: both outrank the sRGB chunk
+  let gammaDropped = false; // gAMA or cHRM that changes the colours, unless an sRGB chunk outranks them
+  let orientation: number | undefined;
   while (pos < n && !sawEnd) {
     if (pos + 12 > n) return rej('The PNG ends unexpectedly.');
     const len = dv.getUint32(pos);
@@ -142,9 +146,20 @@ export function cleanPng(input: Uint8Array): PngResult {
         type === 'eXIf' ? 'Camera data (EXIF)'
         : type === 'tEXt' || type === 'zTXt' || type === 'iTXt' ? 'Text data (may include XMP)'
         : type === 'tIME' ? 'Modification time'
-        : type === 'iCCP' ? 'Colour profile'
+        : type === 'iCCP' ? 'Colour profile (ICC)'
+        : type === 'cICP' || type === 'gAMA' || type === 'cHRM' ? 'Colour space information'
         : `Other data (${type})`,
       );
+      if (type === 'eXIf') {
+        const info = inspectExif(input.subarray(pos + 8, pos + 8 + len));
+        orientation = mergeOrientation(orientation, info.orientation); // browsers rotate PNGs by it too
+        info.kinds.forEach(note);
+      }
+      // cICP starts with the primaries and the transfer curve; 1 and 13 are those of sRGB.
+      if (type === 'iCCP' || (type === 'cICP' && (input[pos + 8] !== 1 || input[pos + 9] !== 13))) profileDropped = true;
+      // A missing gAMA is read as 1/2.2 (45455). With cHRM, Chromium uses that plain gamma curve instead of sRGB's own, which
+      // shifts the colours even when the primaries are sRGB's.
+      if (type === 'cHRM' || (type === 'gAMA' && Math.abs(dv.getUint32(pos + 8) - 45455) > 100)) gammaDropped = true;
     }
     first = false;
     pos += 12 + len;
@@ -155,7 +170,7 @@ export function cleanPng(input: Uint8Array): PngResult {
   const output = concatParts(out);
   const bad = selfCheckPng(output);
   if (bad) return rej(`Internal self-check failed: ${bad}`);
-  return { kind: 'cleaned', output, removed };
+  return { kind: 'cleaned', output, removed, ...(orientation === undefined ? {} : { orientation }), ...(profileDropped || (gammaDropped && !sawSrgb) ? { colorProfileRemoved: true } : {}) };
 }
 
 export function selfCheckPng(b: Uint8Array): string | null {

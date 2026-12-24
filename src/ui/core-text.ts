@@ -79,7 +79,7 @@ export const CORE_ES: Readonly<Record<string, string>> = {
   '44v03k': 'No se pudo leer la imagen QR. Prueba con un PNG o JPEG nítido, con cada QR completo y su borde blanco visible.', // The QR image could not be read. Try a clear PNG or JPEG, with each complete QR and its white border visible.
   // Cleaning: why a file could not be cleaned
   'jpbzlf': 'Este tipo de archivo puede contener datos ocultos que no podemos quitar.', // This file type may contain hidden data we cannot remove.
-  '16wc48o': 'Este archivo es demasiado grande para limpiarlo con seguridad en el navegador.', // This image is too large to clean safely in the browser.
+  'o06jwg': 'Este archivo es demasiado grande para limpiarlo con seguridad en el navegador.', // This file is too large to clean safely in the browser.
   'lmdqhl': 'El MP3 limpio no empieza con una trama de audio.', // Cleaned MP3 does not start with an audio frame.
   'atvyos': 'El MP3 limpio aún termina con bytes que parecen una etiqueta.', // Cleaned MP3 still ends with tag-like bytes.
   '7kl4l4': 'El WAV limpio no superó la validación.', // Cleaned WAV failed validation.
@@ -124,7 +124,7 @@ export const CORE_ES: Readonly<Record<string, string>> = {
   '1wjkz2g': 'No es un archivo WAV.', // Not a WAV file.
   '9t6c5z': 'El contenedor WAV tiene una longitud no válida.', // The WAV container has an invalid length.
   'jr0oqx': 'Un bloque WAV tiene una longitud no válida.', // A WAV chunk has an invalid length.
-  '1u5djhk': 'A un bloque WAV le falta el byte de relleno.', // A WAV chunk is missing its pad byte.
+  'zurxbs': 'La cabecera WAV no indica la longitud del audio. Puede que la grabación esté incompleta.', // The WAV header gives no length for the audio. The recording may be unfinished.
   '1ofpd5z': 'La cabecera WAV está mal formada.', // The WAV header is malformed.
   '1fddrmy': 'Los archivos de audio XMA no se pueden limpiar con seguridad.', // XMA audio files cannot be cleaned safely.
   '1qbcwjp': 'El WAV termina con una cabecera de bloque incompleta.', // The WAV file ends with a partial chunk header.
@@ -145,17 +145,23 @@ export const CORE_ES: Readonly<Record<string, string>> = {
   'a5gygs': 'Miniatura JFIF incrustada', // Embedded JFIF thumbnail
   'jwbi6b': 'Datos adicionales en la cabecera JFIF', // Extra JFIF header data
   '1bbh5g3': 'Cabecera JFIF adicional', // Extra JFIF header
-  '11fce2c': 'Datos de cámara (EXIF), incluida la ubicación GPS', // Camera data (EXIF), including GPS location
+  '5rwhb1': 'incluida la ubicación GPS', // including GPS location
+  '593npm': 'incluida la marca o el modelo de la cámara', // including camera make or model
+  'cs3dhc': 'incluido el número de serie', // including serial number
+  'tp7f53': 'incluidas la fecha y la hora', // including date and time
+  'ful9s4': 'incluido el nombre del programa', // including software name
+  '1qusyos': 'incluida una miniatura incrustada', // including embedded thumbnail
   '3i4cbo': 'Datos de cámara (EXIF)', // Camera data (EXIF)
   '1dsh9jd': 'Datos de edición (XMP)', // Editing data (XMP)
-  '1nn34au': 'Perfil de color / datos de varias imágenes (APP2)', // Colour profile / multi-picture data (APP2)
+  '3n7840': 'Perfil de color (ICC)', // Colour profile (ICC)
+  'h09lnf': 'Datos de varias imágenes (MPF)', // Multi-picture data (MPF)
   'gny5ze': 'Datos de Photoshop / IPTC (APP13)', // Photoshop / IPTC data (APP13)
   'pgtzao': 'Comentario', // Comment
   '2pm1d': 'Otros datos no reconocidos', // Other unrecognised data
   'dq3xj3': 'Bits de transparencia sin uso (tRNS)', // Unused transparency sample bits (tRNS)
   'zgujgu': 'Datos de texto (pueden incluir XMP)', // Text data (may include XMP)
   '15gqogg': 'Fecha de modificación', // Modification time
-  '97yvt': 'Perfil de color', // Colour profile
+  'ghwm83': 'Información del espacio de color', // Colour space information
   '1i5hwzz': 'Bloques de metadatos adicionales', // Additional metadata chunks
   '1t61nna': 'etiquetas de texto (LIST)', // text tags (LIST)
   '1abkr2h': 'información de radiodifusión (bext)', // broadcast info (bext)

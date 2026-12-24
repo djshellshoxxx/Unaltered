@@ -327,7 +327,7 @@ describe('cli clean', () => {
     expect(r.code).toBe(0);
     const cleaned = readFileSync(out);
     expect(cleaned.includes('SECRET-GPS-LOCATION')).toBe(false);
-    expect(r.out).toContain('Camera data (EXIF), including GPS location');
+    expect(r.out).toContain('Camera data (EXIF)\n  including GPS location');
     expect(r.out).toContain('stored rotated');
     expect(r.out).toContain('Only hidden metadata is removed.');
     expect(r.out.replaceAll(' ', '')).toContain(toHex(sha(cleaned)));
@@ -345,9 +345,9 @@ describe('cli clean', () => {
     const json = await cli(['clean', '--json', input, join(d, 'c1')]);
     const j = JSON.parse(json.out) as { colorProfileRemoved: boolean; notes: string[] };
     expect(j.colorProfileRemoved).toBe(true);
-    expect(j.notes.join('\n')).toContain('A colour profile was removed');
+    expect(j.notes.join('\n')).toContain('Colour information was removed');
     const text = await cli(['clean', input, join(d, 'c2')]);
-    expect(text.out).toContain('note: A colour profile was removed');
+    expect(text.out).toContain('note: Colour information was removed');
     expect(text.out).toContain('apart from how its colours may be displayed');
   });
 
@@ -356,7 +356,7 @@ describe('cli clean', () => {
     const plain = makeJpeg();
     const mpf = concat(plain.subarray(0, 2), fromHex('ffe200084d5046004d4d'), plain.subarray(2));
     const r = await cli(['clean', '--json', put(d, 'm.jpg', mpf), join(d, 'c')]);
-    expect(JSON.parse(r.out)).toMatchObject({ removed: ['Colour profile / multi-picture data (APP2)'], colorProfileRemoved: false });
+    expect(JSON.parse(r.out)).toMatchObject({ removed: ['Multi-picture data (MPF)'], colorProfileRemoved: false });
   });
 
   it('never overwrites, not even the input', async () => {

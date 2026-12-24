@@ -55,9 +55,12 @@ describe('WAV stripping', () => {
     new DataView(w.buffer).setUint32(4, w.length - 8, true);
     expect(cleanWav(w).kind).toBe('rejected');
   });
-  it('rejects a missing required chunk pad byte', () => {
+  it('repairs a missing pad byte only after the last chunk, where nothing else can be misread', () => {
     const w = makeWav({ oddPad: 5 }).slice(0, -1);
     new DataView(w.buffer).setUint32(4, w.length - 8, true);
+    const r = cleanWav(w);
+    expect(r.kind === 'cleaned' && [...r.output]).toEqual([...makeWav({ oddPad: 5 })]);
+    new DataView(w.buffer).setUint32(40, 6, true); // one byte more than the file holds is still missing data
     expect(cleanWav(w).kind).toBe('rejected');
   });
   it('rejects every truncation of an untagged WAV', () => {

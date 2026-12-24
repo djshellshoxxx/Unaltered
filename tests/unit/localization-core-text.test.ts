@@ -2,6 +2,7 @@ import { readFileSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
 import ts from 'typescript';
 import { afterEach, describe, expect, it } from 'vitest';
+import { EXIF_KINDS } from '../../src/core/strip';
 import { CORE_ES, CORE_ES_PATTERNS, coreKey, coreText, matchingEntries } from '../../src/ui/core-text';
 import { setLang } from '../../src/ui/strings';
 
@@ -24,7 +25,7 @@ const EXEMPT: Record<string, string> = {
   'The cross-check input is too large.': 'the hasher only cross-checks files within the limit',
   // What the JPEG and PNG self-checks found. Shown only after a cleaner bug, as a labelled code for a bug report.
   ...Object.fromEntries([
-    'missing SOI', 'bad marker alignment', 'data after EOI', 'forbidden marker 0x7', 'JFIF with thumbnail', 'JFIF thumbnail dimensions',
+    'missing SOI', 'Adobe header size', 'bad marker alignment', 'data after EOI', 'forbidden marker 0x7', 'JFIF with thumbnail', 'JFIF thumbnail dimensions',
     'truncated scan', 'no EOI', 'missing signature', 'truncated', 'invalid chunk length', 'forbidden chunk 7', 'bad crc', 'data after IEND', 'no IEND',
   ].map((code) => [code, 'self-check diagnostic code, shown untranslated inside a translated message'])),
 };
@@ -85,7 +86,8 @@ function scan(path: string): string[] {
   return found;
 }
 
-const messages = [...new Set(sources('src/core').flatMap(scan).filter((s) => s in EXEMPT || / |^[A-Z][a-z]+\.?$/.test(s)))];
+// The EXIF kinds are listed in a constant, which the call scan does not reach.
+const messages = [...new Set([...EXIF_KINDS, ...sources('src/core').flatMap(scan)].filter((s) => s in EXEMPT || / |^[A-Z][a-z]+\.?$/.test(s)))];
 
 describe('Spanish catalogue for core messages', () => {
   afterEach(() => setLang('en'));
@@ -101,6 +103,11 @@ describe('Spanish catalogue for core messages', () => {
   it('has a Spanish entry for every message that can reach the UI', () => {
     const missing = messages.filter((m) => !(m in EXEMPT) && matchingEntries(m).length === 0).map((m) => `'${coreKey(m)}': '…', // ${m}`);
     expect(missing).toEqual([]);
+  });
+
+  it('ships no entry for a message that core no longer has', () => {
+    const used = new Set([...messages.flatMap(matchingEntries), coreKey('Something went wrong.')]);
+    expect([...Object.keys(CORE_ES), ...CORE_ES_PATTERNS.map(([en]) => en)].filter((k) => !used.has(k))).toEqual([]);
   });
 
   it('never lets one entry match another message', () => {

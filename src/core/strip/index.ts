@@ -1,17 +1,23 @@
-// stripMetadata (SPEC 5.2): allowlist rewriters for JPEG and PNG. Digest must be computed over `output`.
+// stripMetadata (SPEC 5.2): allowlist rewriters for JPEG, PNG, WAV and MP3. Digest must be computed over `output`.
 import { UnalteredError } from '../errors';
-import { awaitAbortable } from '../hash/stream';
-import { detectBlob } from './detect';
-import { cleanMp3, cleanWav, selfCheckAudio } from './audio';
-import { cleanJpeg } from './jpeg';
-import { cleanPng } from './png';
+import { cleanInWorker } from './worker-client'; // before ./clean: bundle order decides the download size (scripts/build.mjs)
+import { cleanBytes, type CleanFormat } from './clean';
+import { detectBlob, readBlob } from './detect';
 
-export type CleanFormat = 'jpeg' | 'png' | 'wav' | 'mp3';
+export type { CleanFormat } from './clean';
 
 export const MIME: Record<CleanFormat, string> = { jpeg: 'image/jpeg', png: 'image/png', wav: 'audio/wav', mp3: 'audio/mpeg' };
 
 export type StripOutcome =
-  | { kind: 'cleaned'; format: CleanFormat; output: Blob; removed: string[]; orientation?: number }
+  | {
+      kind: 'cleaned';
+      format: CleanFormat;
+      output: Blob;
+      removed: string[];
+      orientation?: number;
+      /** An ICC profile, or PNG colour space chunks other than sRGB's, were dropped, so colours can shift. */
+      colorProfileRemoved?: boolean;
+    }
   | { kind: 'unsupported'; reason: string } // caller MUST warn the user
   | { kind: 'rejected'; reason: string }; // malformed: caller MUST refuse
 
@@ -23,29 +29,22 @@ export async function stripMetadata(blob: Blob, signal?: AbortSignal): Promise<S
   if (kind !== 'jpeg' && kind !== 'png' && kind !== 'wav' && kind !== 'mp3') {
     return { kind: 'unsupported', reason: 'This file type may contain hidden data we cannot remove.' };
   }
-  if (blob.size > MAX_STRIP_BYTES) return { kind: 'rejected', reason: 'This image is too large to clean safely in the browser.' };
-  const bytes = new Uint8Array(await awaitAbortable(blob.arrayBuffer(), signal));
-  if (signal?.aborted) throw new UnalteredError('ABORTED', 'Cancelled.');
-  if (kind === 'wav' || kind === 'mp3') {
-    const r = kind === 'wav' ? cleanWav(bytes) : cleanMp3(bytes);
-    if (r.kind !== 'cleaned') return r;
-    const bad = selfCheckAudio(kind, r.output);
-    if (bad) return { kind: 'rejected', reason: bad };
-    return { kind: 'cleaned', format: kind, output: new Blob([r.output as BlobPart], { type: MIME[kind] }), removed: r.removed };
+  if (blob.size > MAX_STRIP_BYTES) return { kind: 'rejected', reason: 'This file is too large to clean safely in the browser.' };
+  let result = await cleanInWorker(blob, kind, signal);
+  if (!result) {
+    // No worker, or one that could not read the file: the same decision on this thread (Node and the CLI always end here).
+    const bytes = await readBlob(blob, signal);
+    if (signal?.aborted) throw new UnalteredError('ABORTED', 'Cancelled.');
+    result = cleanBytes(kind, bytes);
   }
-  if (kind === 'jpeg') {
-    const r = cleanJpeg(bytes);
-    if (r.kind !== 'cleaned') return r;
-    const base = { kind: 'cleaned' as const, format: 'jpeg' as const, output: new Blob([r.output as BlobPart], { type: 'image/jpeg' }), removed: r.removed };
-    return r.orientation === undefined ? base : { ...base, orientation: r.orientation };
-  }
-  const r = cleanPng(bytes);
-  if (r.kind !== 'cleaned') return r;
-  return { kind: 'cleaned', format: 'png', output: new Blob([r.output as BlobPart], { type: 'image/png' }), removed: r.removed };
+  if (result.kind !== 'cleaned') return result;
+  const { output, ...report } = result;
+  return { ...report, format: kind, output: new Blob([output as BlobPart], { type: MIME[kind] }) };
 }
 
 export { detectBlob, detectKind } from './detect';
 export type { FileKind } from './detect';
+export { EXIF_KINDS } from './exif';
 export { cleanMp3, cleanWav, selfCheckAudio } from './audio';
 export { cleanJpeg, selfCheckJpeg } from './jpeg';
 export { cleanPng, selfCheckPng, crc32 } from './png';

@@ -54,8 +54,8 @@ export function cleanWav(input: Uint8Array): AudioResult {
     const len = dv.getUint32(pos + 4, true);
     const end = pos + 8 + len;
     if (end > riffEnd) return rej('A WAV chunk has an invalid length.');
-    const padded = end + (len & 1);
-    if (padded > riffEnd) return rej('A WAV chunk is missing its pad byte.');
+    // Small writers (Python's wave module, for one) leave out the pad byte of an odd-sized last chunk, or do not count it.
+    const padded = Math.min(end + (len & 1), n);
     if (id === 'fmt ') {
       if (sawFmt || sawData || len < 16) return rej('The WAV header is malformed.');
       // XMA's format chunk has no cbSize, so where its fields end cannot be checked.
@@ -63,6 +63,9 @@ export function cleanWav(input: Uint8Array): AudioResult {
       sawFmt = true;
     } else if (id === 'data') {
       if (!sawFmt || sawData) return rej('The WAV header is malformed.');
+      // An interrupted or streamed recording keeps the zero it started with, and players read to the end of the file.
+      // Here the samples would be dropped as unknown chunks or trailing data, leaving a copy without sound.
+      if (len === 0) return rej('The WAV header gives no length for the audio. The recording may be unfinished.');
       sawData = true;
     }
     if (WAV_KEEP.has(id)) {
@@ -79,14 +82,14 @@ export function cleanWav(input: Uint8Array): AudioResult {
         parts.push(head, fields);
         // Pad bytes are re-emitted as zero so content cannot ride in them.
         if (fields.length & 1) parts.push(Uint8Array.of(0));
-        if (len & 1 && input[end] !== 0) note('non-zero chunk padding');
+        if (padded > end && input[end] !== 0) note('non-zero chunk padding');
       }
     } else {
       note(WAV_NAMES[id] ?? `unknown chunk (${/^[\x20-\x7e]{4}$/.test(id) ? id.trim() : '?'})`);
     }
     pos = padded;
   }
-  if (pos !== riffEnd) return rej('The WAV file ends with a partial chunk header.');
+  if (pos < riffEnd) return rej('The WAV file ends with a partial chunk header.');
   if (!sawFmt || !sawData) return rej('The WAV file is missing its format or audio data.');
   if (pos < n) note('data after the end of the file');
   const body = concatParts(parts);

@@ -246,6 +246,17 @@ calendars; operators and the network path see the machine's IP address and timin
 
 ---
 
+## ADR-016: Clean files in a worker shared with QR scanning
+**Status:** Accepted
+
+**Context.** Parsing, checking and rewriting up to 256 MiB ran on the page's thread: the page froze and Cancel did nothing until it finished.
+
+**Decision.** `stripMetadata` hands the Blob to a worker and gets the finished outcome back; the output buffer is transferred, not copied. The worker starts the way ADR-010 prescribes (inlined source, `blob:` URL, the one `unaltered-worker` policy), so it inherits the page's CSP. Cleaning and QR scanning share one worker script (`core/strip/media.worker.ts`): both are occasional, each request gets its own worker, and that avoids a further way to start workers. Cancel terminates the worker. The page detects the format, checks the size limit and validates the answer's shape itself. If there is no worker, it fails, cannot read the Blob (WebKit, single file) or answers anything else, the page's thread decides from the file with the same code. There is no overall deadline, only one for starting.
+
+**Consequences.** (+) The page stays responsive, and Cancel works during cleaning. (+) A garbled message cannot turn a refusal into a cleaned copy. (-) The cleaners are in the bundle twice; module order in `scripts/build.mjs` keeps the second copy cheap. (-) The fallback still blocks the page, as before. (-) The page trusts a well-formed "cleaned" answer: the self-check runs in the worker, whose code is pinned like the page's own.
+
+---
+
 ## ADR-017: Offline header check in the browser
 **Status:** Accepted for agent review on 2026-12-24.
 
