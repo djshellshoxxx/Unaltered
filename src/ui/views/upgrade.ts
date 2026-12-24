@@ -12,7 +12,7 @@ import { stampConfigFromSettings } from '../state';
 import { t } from '../strings';
 import { referenceUpgradeInstructions } from './about';
 
-type ItemStatus = 'added' | 'present' | 'pending' | 'unanswered' | 'unreadable' | 'invalid';
+type ItemStatus = 'added' | 'present' | 'pending' | 'unanswered' | 'failed' | 'unknown' | 'unreadable' | 'invalid';
 interface Item {
   fileName: string;
   status: ItemStatus;
@@ -55,8 +55,13 @@ async function upgradeOne(file: File, signal: AbortSignal, session: UpgradeSessi
 
 function statusOf(r: UpgradeResult): ItemStatus {
   if (r.status === 'bitcoin-confirmed') return r.changed ? 'added' : 'present';
-  return r.calendars.some((c) => c.unreadable) ? 'unanswered' : 'pending';
+  if (r.calendars.some((c) => c.unreadable)) return 'unanswered';
+  if (r.calendars.some((c) => !c.ok)) return 'failed';
+  return r.unknownCalendars.length > 0 ? 'unknown' : 'pending';
 }
+
+/** The output name can equal the input name, so "keep both" then needs a second folder. */
+const reusesName = (r: UpgradeResult, fileName: string): boolean => r.changed && outputName(fileName).toLowerCase() === fileName.toLowerCase();
 
 export function createUpgradePanel(): UpgradePanel {
   let files: File[] = [];
@@ -181,7 +186,11 @@ export function createUpgradePanel(): UpgradePanel {
       const names = uniqueNames(changed.map((i) => outputName(i.fileName)), '.upgraded.ots');
       batch.zip = createStoredZip(changed.map((i, n) => ({ name: names[n]!, data: i.result!.ots })));
     }
-    show(batch);
+    if (!live) return show(batch);
+    // Keep the rows in place: rebuilding them inside the live region would read every receipt out again.
+    live.progress.textContent = progressText(batch);
+    for (const node of batchSummary(batch)) if (node) out.appendChild(node);
+    live = null;
   }
 
   function progressText(b: BatchRun): string {
@@ -197,25 +206,26 @@ export function createUpgradePanel(): UpgradePanel {
   function renderItem(item: Item, index: number): HTMLElement {
     const r = item.result;
     return el('li', { 'data-status': item.status, 'data-key': String(index) },
-      el('strong', {}, `${item.fileName}: `),
+      el('strong', { class: 'item-name' }, `${item.fileName}: `),
       el('span', {}, t(`upgrade.status.${item.status}`)),
       item.message ? el('p', { class: 'muted' }, coreText(item.message)) : null,
-      r?.changed ? el('p', {}, downloadFor(r, item.fileName, `receipt-${index}`)) : null,
+      // What concerns one receipt stays on its row: with up to 50 of them a shared note would not say which.
+      r && r.unknownCalendars.length > 0 ? el('p', { class: 'warn' }, t('upgrade.unknownCalendar', { hosts: r.unknownCalendars.join(', ') })) : null,
+      r?.calendars.some((c) => !c.ok && !c.unreadable) ? failureList(r.calendars.filter((c) => !c.ok && !c.unreadable)) : null,
+      r?.changed ? el('p', { class: 'item-name' }, downloadFor(r, item.fileName, `receipt-${index}`)) : null,
     );
   }
 
   /** Calendar-level facts, each stated once however many receipts name that calendar. */
-  function calendarNotes(results: UpgradeResult[]): Child[] {
-    const calendars = results.flatMap((r) => r.calendars);
+  function calendarNotes(results: UpgradeResult[]): (HTMLElement | null)[] {
     const unreadable = results.filter((r) => r.status !== 'bitcoin-confirmed').flatMap((r) => r.calendars).filter((c) => c.unreadable);
-    const unknown = [...new Set(results.flatMap((r) => r.unknownCalendars))];
-    const failed = new Map(calendars.filter((c) => !c.ok).map((c) => [`${c.url} ${c.error}`, c]));
+    if (unreadable.length === 0) return [];
+    const byError = new Map(unreadable.map((c) => [`${c.url} ${c.error}`, c]));
     return [
-      unreadable.length > 0 ? el('p', { class: 'notice pending' }, t('upgrade.unreadable')) : null,
-      unreadable.length > 0 ? livenessReport(unreadable) : null,
-      unreadable.length > 0 ? referenceUpgradeInstructions() : null,
-      unknown.length > 0 ? el('p', { class: 'warn' }, t('upgrade.unknownCalendar', { hosts: unknown.join(', ') })) : null,
-      failed.size > 0 ? failureList([...failed.values()]) : null,
+      el('p', { class: 'notice pending' }, t('upgrade.unreadableBatch')),
+      livenessReport(unreadable, true),
+      referenceUpgradeInstructions(),
+      failureList([...byError.values()]),
     ];
   }
 
@@ -224,14 +234,15 @@ export function createUpgradePanel(): UpgradePanel {
   }
 
   /** Per-calendar canary hints (ADR-014). Not notices: they describe the calendar, never this receipt. */
-  function livenessReport(calendars: CalendarResult[]): HTMLElement | null {
+  function livenessReport(calendars: CalendarResult[], batch = false): HTMLElement | null {
     const byUrl = new Map<string, CalendarLiveness>();
     for (const c of calendars) if (c.liveness && !byUrl.has(c.url)) byUrl.set(c.url, c.liveness);
     if (byUrl.size === 0) return null;
     return el('div', { class: 'upgrade-liveness' },
       el('p', {}, t('upgrade.liveness.intro')),
       // Calendar replies settle in any order; list hosts alphabetically so the report is stable.
-      el('ul', {}, ...[...byUrl].sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)).map(([url, state]) => el('li', { 'data-liveness': state }, t(`upgrade.liveness.${state}`, { host: new URL(url).host })))));
+      el('ul', {}, ...[...byUrl].sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)).map(([url, state]) => el('li', { 'data-liveness': state },
+        t(batch && state === 'reachable' ? 'upgrade.liveness.reachableBatch' : `upgrade.liveness.${state}`, { host: new URL(url).host })))));
   }
 
   function render(next: Shown): Child[] {
@@ -249,7 +260,12 @@ export function createUpgradePanel(): UpgradePanel {
     if (r.status !== 'bitcoin-confirmed' && r.calendars.some((c) => c.unreadable)) {
       kids.push(el('p', { class: 'notice pending' }, t('upgrade.unreadable')), livenessReport(r.calendars.filter((c) => c.unreadable)), referenceUpgradeInstructions());
     }
-    if (r.changed) kids.push(downloadFor(r, next.fileName, 'receipt'), el('p', { class: 'muted' }, t('upgrade.newFile')));
+    if (r.changed) {
+      kids.push(
+        el('p', { class: 'item-name' }, downloadFor(r, next.fileName, 'receipt')),
+        el('p', { class: 'muted' }, t(reusesName(r, next.fileName) ? 'upgrade.sameName' : 'upgrade.newFile')),
+      );
+    }
     if (r.unknownCalendars.length > 0) kids.push(el('p', { class: 'warn' }, t('upgrade.unknownCalendar', { hosts: r.unknownCalendars.join(', ') })));
     const failed = r.calendars.filter((c) => !c.ok);
     if (failed.length > 0) kids.push(failureList(failed));
@@ -263,13 +279,17 @@ export function createUpgradePanel(): UpgradePanel {
       live = { progress, list };
       return [progress, list];
     }
+    return [progress, list, ...batchSummary(b)];
+  }
+
+  /** What follows the rows once a run has ended. */
+  function batchSummary(b: BatchRun): (HTMLElement | null)[] {
     const results = b.items.flatMap((i) => (i.result ? [i.result] : []));
     const changed = results.filter((r) => r.changed).length;
+    const sameName = b.items.some((i) => i.result && reusesName(i.result, i.fileName));
     return [
-      progress,
-      list,
       b.zip ? el('p', {}, downloadLink(t('upgrade.zip', { count: changed }), 'unaltered-upgraded-receipts.zip', b.zip, 'application/zip', undefined, { owner: out, key: 'zip' })) : null,
-      changed > 0 ? el('p', { class: 'muted' }, t('upgrade.newFiles')) : null,
+      changed > 0 ? el('p', { class: 'muted' }, t(sameName ? 'upgrade.sameName' : 'upgrade.newFiles')) : null,
       ...calendarNotes(results),
       results.length > 0 ? el('p', { class: 'muted' }, t('upgrade.notVerification')) : null,
     ];

@@ -61,3 +61,18 @@ test('the offline header check matches without any request leaving the page', as
   expect(errors.list).toEqual([]);
   expect(await cspViolations(page)).toEqual([]);
 });
+
+test('long receipt names wrap on a narrow screen', async ({ page, context }) => {
+  await installNetwork(context, { confirm: true });
+  const { proofs } = await stampBatch([3, 4].map((n) => sha256(Uint8Array.of(n))), {
+    calendars: [CALENDAR], minAccepted: 1,
+    net: { fetchImpl: async (_url, init) => new Response(serializeTree({ msg: init!.body as Uint8Array, children: [], attestations: [{ kind: 'pending', uri: CALENDAR }] }) as BodyInit) },
+  });
+  await page.setViewportSize({ width: 320, height: 800 });
+  await page.goto('/index.html#verify');
+  const long = 'Screenshot_20261224-104512_Banking_Application_statement_of_account_final_copy';
+  await page.setInputFiles('#upgrade-receipt', proofs.map((proof, i) => ({ name: `${long}_${i}.png.ots`, mimeType: 'application/octet-stream', buffer: Buffer.from(proof) })));
+  await page.getByRole('button', { name: 'Check for confirmation', exact: true }).click();
+  await expect(page.locator('.upgrade-progress')).toHaveText('Finished: 2 of 2 receipts checked.');
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(320);
+});
