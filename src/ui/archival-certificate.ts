@@ -121,6 +121,8 @@ export function archivalCertificateControls(readReceipt: () => Promise<Uint8Arra
       toolbar.appendChild(digitalReceipt);
       toolbar.appendChild(printButton);
       toolbar.appendChild(closeButton);
+      const pngList = el('div', { class: 'archival-png-list' });
+      toolbar.appendChild(pngList);
       for (const canvas of Array.from(sheet.querySelectorAll<HTMLCanvasElement>('canvas[data-archival-frame]'))) {
         const index = Number(canvas.dataset.archivalFrame);
         const pngButton = el('button', { type: 'button', class: 'button small', onclick: () => {
@@ -132,7 +134,7 @@ export function archivalCertificateControls(readReceipt: () => Promise<Uint8Arra
           }, 'image/png');
         } }, t('archive.png', { index: index + 1, total: symbols.length }));
         pngButtons.push({ button: pngButton, index });
-        toolbar.appendChild(pngButton);
+        pngList.appendChild(pngButton);
       }
       const presentation: CertificatePreview = {
         close,

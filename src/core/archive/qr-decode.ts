@@ -79,7 +79,10 @@ export function symbolCandidates(px: Uint8ClampedArray, width: number, height: n
     }
     const bw = x1 - x0 + 1; const bh = y1 - y0 + 1;
     // QR symbols fill most of their box; require a plausible size and near-square shape.
-    if (bw * cell < 42 || bh * cell < 42 || bw > bh * 1.4 || bh > bw * 1.4 || count < bw * bh * minimumFill) continue;
+    // Extra deskew passes are expensive, so only an area of at least a tenth of the page's short side earns them
+    // (a printed symbol is over a third of it). Dense lines of text otherwise qualify.
+    const minimumSide = mode === 'retry' ? Math.max(42, Math.min(width, height) / 10) : 42;
+    if (bw * cell < minimumSide || bh * cell < minimumSide || bw > bh * 1.4 || bh > bw * 1.4 || count < bw * bh * minimumFill) continue;
     const pad = Math.ceil(Math.max(bw, bh) * cell * .08);
     const rx = Math.max(0, x0 * cell - pad); const ry = Math.max(0, y0 * cell - pad);
     out.push({ x: rx, y: ry, w: Math.min(width, (x1 + 1) * cell + pad) - rx, h: Math.min(height, (y1 + 1) * cell + pad) - ry });
