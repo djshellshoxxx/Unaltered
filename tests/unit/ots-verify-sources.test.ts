@@ -205,3 +205,44 @@ describe('one set of sources used for several receipts', () => {
     expect((await verify(digest, ots, cfg)).state).toBe('VERIFIED');
   });
 });
+
+describe('one explorer lookup that fails', () => {
+  /** Two explorers over the real transport; the first request that matches gets `answer` instead of its reply. */
+  const setup = (path: RegExp, answer: () => Response) => {
+    const { ots, roots } = receipt([5]);
+    const raw = makeHeader(roots[0]!).raw;
+    const asked: string[] = [];
+    let failed = false;
+    const fetchImpl = routerFetch((url) => {
+      asked.push(url.href);
+      if (failed || url.host !== HOSTS[1] || !path.test(url.pathname)) return null;
+      failed = true;
+      return answer();
+    }, ...HOSTS.map((h) => explorer(h, { 5: raw })));
+    const run = (): Promise<VerifyReport> => verify(digest, ots, { sources: HOSTS.map((h) => esploraSource(`https://${h}`, { fetchImpl })), minSources: 2 });
+    return { run, asked };
+  };
+  const dropped = (): never => { throw new TypeError('Failed to fetch'); };
+  const lookups = [['block hash', /block-height/], ['header', /\/header$/]] as const;
+
+  for (const [what, path] of lookups) {
+    for (const [why, answer] of [['answers 503', () => text('busy', 503)], ['drops the connection', dropped]] as const) {
+      it(`is repeated once when the ${what} request ${why}`, async () => {
+        const { run, asked } = setup(path, answer);
+        const r = await run();
+        expect(r).toMatchObject({ state: 'VERIFIED', bitcoin: { sourcesAgreeing: [...HOSTS] } });
+        expect(r).not.toHaveProperty('sourcesFailed');
+        expect(asked).toHaveLength(5); // four lookups and one repetition
+        expect(new Set(asked).size).toBe(4);
+      });
+    }
+
+    for (const status of [404, 429]) {
+      it(`is not repeated when the ${what} request is answered with ${status}`, async () => {
+        const { run, asked } = setup(path, () => text('no', status));
+        expect(await run()).toMatchObject({ state: 'UNREACHABLE', sourcesFailed: [HOSTS[1]] });
+        expect(new Set(asked).size).toBe(asked.length);
+      });
+    }
+  }
+});

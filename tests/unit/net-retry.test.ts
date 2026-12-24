@@ -132,4 +132,18 @@ describe('netFetchRetry', () => {
     expect(performance.now() - start).toBeLessThan(RETRY_DELAY_MS);
     expect(inits).toHaveLength(1);
   });
+
+  it('stops at once when cancelled during the second request', async () => {
+    const ac = new AbortController();
+    let calls = 0;
+    const fetchImpl = ((u: unknown, i: RequestInit) => {
+      if (++calls === 1) return Promise.reject(new TypeError('reset'));
+      const second = hang(u, i);
+      ac.abort();
+      return second;
+    }) as typeof fetch;
+    // Were the signal not passed on, the second request would run into the deadline and report NET_TIMEOUT instead.
+    await expect(netFetchRetry(URL_A, { signal: ac.signal }, { fetchImpl, timeoutMs: 4 * RETRY_DELAY_MS })).rejects.toMatchObject({ code: 'ABORTED' });
+    expect(calls).toBe(2);
+  });
 });
