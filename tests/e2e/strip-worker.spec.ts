@@ -95,8 +95,6 @@ test('Cancel stops a worker that is busy cleaning', async ({ page }) => {
 
 for (const [label, prepare] of [
   ['the worker fails', (page: Page) => replaceWorkerSource(page, "self.onmessage = () => self.postMessage({ type: 'error' });")],
-  ['the worker claims a refused file is clean', (page: Page) => replaceWorkerSource(page, `self.onmessage = async ({ data }) => self.postMessage({ type: 'done',
-    result: { kind: 'cleaned', reason: 'refused', output: new Uint8Array(await data.blob.arrayBuffer()), removed: [] } });`)],
   ['there are no workers', (page: Page) => page.addInitScript(() => { Reflect.deleteProperty(window, 'Worker'); })],
 ] as const) {
   test(`the page cleans the file itself when ${label}`, async ({ page }) => {
@@ -106,6 +104,18 @@ for (const [label, prepare] of [
     expect((await downloadCleaned(page)).equals(Buffer.from(JPEG_RESTART))).toBe(true);
   });
 }
+
+test('a contradictory worker answer cannot turn a refused file into a cleaned copy', async ({ page }) => {
+  await page.addInitScript(recordCleaning);
+  await replaceWorkerSource(page, `self.onmessage = async ({ data }) => self.postMessage({ type: 'done',
+    result: { kind: 'cleaned', reason: 'refused', output: new Uint8Array(await data.blob.arrayBuffer()), removed: [] } });`);
+  await page.goto('/index.html#stamp');
+  await page.setInputFiles('#stamp-file', { name: 'photo.jpg', mimeType: 'image/jpeg', buffer: dirty.subarray(0, -2) }); // no end marker
+  await expect(page.locator('.item .error')).toContainText('The JPEG ends unexpectedly.');
+  expect(await cleaningLog(page)).toEqual({ requests: 1, replies: ['done'], terminated: 1 });
+  await expect(page.locator('.digest')).toHaveCount(0);
+  await expect(page.getByRole('link', { name: /Download cleaned copy/ })).toHaveCount(0);
+});
 
 test('the page keeps responding while a large picture is cleaned', async ({ page }) => {
   const directory = await mkdtemp(join(tmpdir(), 'unaltered-strip-'));
