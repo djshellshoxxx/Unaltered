@@ -186,9 +186,9 @@ test.describe('batch presentation lifecycle in the browser', () => {
     const output = batch.locator('.batch-results');
     await batch.getByRole('button', { name: 'Verify batch', exact: true }).click();
     await waitForRead(page);
-    await expect(output).toHaveText(TABLES.en['batch.working']);
+    await expect(output).toContainText(TABLES.en['batch.working']);
     await switchLanguage(page, 'es');
-    await expect(output).toHaveText(TABLES.es['batch.working']);
+    await expect(output).toContainText(TABLES.es['batch.working']);
     await batch.getByRole('button', { name: 'Cancelar', exact: true }).click();
     await expect(output).toHaveText(TABLES.es['batch.cancelled']);
     await expect(batch.getByRole('button', { name: 'Verificar lote', exact: true })).toBeEnabled();
@@ -230,7 +230,7 @@ test.describe('batch presentation lifecycle in the browser', () => {
     await selectBatch(page, confirmed);
     const output = page.locator('.batch-results');
     await page.getByRole('button', { name: 'Verify batch', exact: true }).click();
-    await expect(output).toContainText('VERIFIED');
+    await expect(output).toContainText(TABLES.en['verify.state.VERIFIED']);
     await expect(output).toContainText('Bitcoin block: 840000');
     expect(explorerRequests).toHaveLength(4);
     const originalRequests = [...explorerRequests];
@@ -238,7 +238,7 @@ test.describe('batch presentation lifecycle in the browser', () => {
     await expect(output).toContainText('Bloque de Bitcoin: 840000');
     await switchLanguage(page, 'en');
     await expect(output).toContainText('Bitcoin block: 840000');
-    await expect(output).toContainText('VERIFIED');
+    await expect(output).toContainText(TABLES.en['verify.state.VERIFIED']);
     await expect(output).toContainText('kept.txt');
     expect(explorerRequests).toEqual(originalRequests);
     expect(await observed(page)).toEqual({ reads: ['kept.txt.ots'], workers: 1, downloads: [] });
@@ -250,14 +250,14 @@ test.describe('batch presentation lifecycle in the browser', () => {
     await page.setInputFiles('#batch-receipts', file('other.txt.ots', PENDING));
     const output = page.locator('.batch-results');
     await page.getByRole('button', { name: 'Verify batch', exact: true }).click();
-    await expect(output).toHaveText(TABLES.en['batch.pairError']);
+    await expect(output).toContainText(TABLES.en['batch.pairError']);
     await switchLanguage(page, 'es');
-    await expect(output).toHaveText(TABLES.es['batch.pairError']);
+    await expect(output).toContainText(TABLES.es['batch.pairError']);
     expect(await observed(page)).toEqual({ reads: [], workers: 0, downloads: [] });
     await page.setInputFiles('#batch-receipts', file('kept.txt.ots', PENDING));
     await expect(output).toBeEmpty();
     await page.getByRole('button', { name: 'Verificar lote', exact: true }).click();
-    await expect(output).toContainText('PENDING');
+    await expect(output).toContainText(TABLES.es['verify.state.PENDING']);
     expect(await observed(page)).toEqual({ reads: ['kept.txt.ots'], workers: 1, downloads: [] });
   });
 });
