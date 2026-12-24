@@ -20,20 +20,20 @@ items are in the 2026-11-11 section of [docs/TODO.md](docs/TODO.md). PR backlog:
 signed. Calendars and explorers were unreachable from this container, so the liveness canary is qualified with mocks
 and recorded evidence only.
 
-# Historical autonomous checkpoint — 2026-11-05 UTC
+# Historical autonomous checkpoint: 2026-11-05 UTC
 
 Continue from [the incremental development handoff](docs/handoff/AUTONOMOUS-DEVELOPMENT-LATEST.md)
 and [draft PR51](https://github.com/djshellshoxxx/Unaltered/pull/51). Recovered work is preserved
 in the isolated development checkout; the original main checkout and lockfile edit are intact.
 Older handoffs below remain history. No merge, production release or deployment occurred.
 
-# Historical continuous development — 2026-11-04 UTC
+# Historical continuous development: 2026-11-04 UTC
 
 Branch: `codex/recover-qualify-20261104`. See [continuous progress and publication handoff](docs/CONTINUOUS_PROGRESS_20261104.md)
 for current source/remote distinctions, fixes, tests and remaining gates. Preserve earlier bundles and the main
 checkout's lockfile edits. Sections below describe historical integration runs.
 
-# Historical consolidation run — 2026-11-04, second pass (UTC)
+# Historical consolidation run: 2026-11-04, second pass (UTC)
 
 > Merged forward on 2026-11-11: main later took this pass's code changes (the CI concurrency/timeout change and
 > `tests/unit/hash-cancel-residual.test.ts`) as identical patches, and raised the 2 GiB job timeouts to 40 minutes.
@@ -91,7 +91,7 @@ R1 Bob/Finney residuals; Q7 Trusted Types decision and Tor Browser testing; scre
 passes; independent audit and second-person rebuild; signing (REL-5) and OPS-1..6; domain (Q5) and legal review
 (LEGAL-1); decision on PR41/PR42 automation; merge of PR48 to main.
 
-# Historical integration run — 2026-11-04 (UTC)
+# Historical integration run: 2026-11-04 (UTC)
 
 - **Candidate:** draft [PR47](https://github.com/djshellshoxxx/Unaltered/pull/47), branch `claude/funny-lamport-2jfc0e`,
   base main `1b6dd91`.
@@ -181,7 +181,7 @@ Tor/Q7, R1 Bob/Finney, legal/domain) is listed with the smallest unblocking acti
 
 ---
 
-# Historical continuation — 2026-11-04 UTC
+# Historical continuation: 2026-11-04 UTC
 
 Latest recovery: [recovery progress and restart handoff](docs/RECOVERY_PROGRESS_20261104.md), branch
 `codex/recover-qualify-20261104`. This retains the candidate below and adds new regression-backed hardening and
@@ -191,7 +191,7 @@ See [the autonomous consolidation handoff](docs/AUTONOMOUS_HANDOFF_20261104.md) 
 selected PR47/48/49 integration, new verified fixes, local results, environment blockers and publication recovery.
 No production release or merge occurred. Older sections below are historical evidence.
 
-# Historical consolidation — 2026-10-30 (America/Los_Angeles)
+# Historical consolidation: 2026-10-30 (America/Los_Angeles)
 
 Current publication addendum: [final handoff and raw evidence](docs/FINAL_HANDOFF_20261030.md).
 
