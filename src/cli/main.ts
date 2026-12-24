@@ -12,9 +12,13 @@ process.stderr.on('error', () => {
   process.exitCode = 1;
 });
 
+// The first Ctrl-C or SIGTERM cancels cleanly. `once`: a second one ends the process the default way.
+const interrupt = new AbortController();
+for (const name of ['SIGINT', 'SIGTERM'] as const) process.once(name, () => interrupt.abort(name));
+
 const code = await run(process.argv.slice(2), {
   out: (s) => void process.stdout.write(s),
   err: (s) => void process.stderr.write(s),
-});
+}, interrupt.signal);
 // The error event may arrive before or after run() returns; either way the exit code reports the failure.
 process.exitCode = writeFailed ? 1 : code;

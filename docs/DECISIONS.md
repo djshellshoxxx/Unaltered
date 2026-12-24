@@ -225,3 +225,21 @@ on `404`, a readable 404 is shown as ordinary pending and no canary is sent. **L
 the 2026-11-11 container, whose proxy refuses the calendars):
 `npm run build && UNALTERED_LIVE_LIVENESS=1 npx playwright test tests/e2e/liveness-live.spec.ts --retries=0` on a host
 that reaches the calendars must show all three as reachable.
+
+---
+
+## ADR-015: The CLI is a full client (stamp, upgrade, clean)
+**Status:** Accepted for agent review on 2026-12-24 (extends ADR-011; answers risk R1 with SPEC section 9 option b).
+
+**Context.** The CLI could only hash and verify. A browser cannot read a calendar's pending `404` (ADR-014); Node has no
+CORS restriction, so there it is an ordinary "not yet confirmed".
+
+**Decision.** `stamp`, `upgrade` and `clean` are added on the same `src/core` code as the web app: the same network
+allowlist and `netFetch` policy, the same 2-calendar minimum, receipt format and cleaning allowlist. No new host, runtime
+dependency, key, account, config file or stored state. Inputs are opened read-only and every output is created
+exclusively, so nothing is overwritten. `upgrade` is not verification. Hashing uses `node:crypto` (about 8 times faster
+than `@noble/hashes` in a 512 MiB measurement on the development machine) and, up to 64 MiB, must agree with noble
+(FR-1).
+
+**Consequences.** (+) Stamping and upgrading work without a browser. (-) A second place that sends commitments to
+calendars; operators and the network path see the machine's IP address and timing, as with the web app.
