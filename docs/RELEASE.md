@@ -57,7 +57,8 @@ separate release gates. No signing keys or signatures were created, and no relea
 ## Linux and macOS
 
 Same model as Windows (ADR-009, extended by ADR-011): no installer, no executable shipped. Linux: `tar xzf unaltered-<v>-linux.tar.gz && sh unaltered-<v>/open-unaltered.sh`.
-macOS: unzip, then right-click `Open-Unaltered.command` > Open the first time (Gatekeeper quarantines downloaded scripts; the page itself is a plain HTML file and needs no approval).
+macOS: unzip, then open `unaltered-<v>.html` in a browser. It is a plain HTML file and needs no approval, and it is all that `Open-Unaltered.command` opens.
+Gatekeeper quarantines downloaded scripts. To use the launcher on macOS 15 or later, try to open it once, then choose System Settings > Privacy & Security > Open Anyway (shown for about an hour). On older macOS, right-click it > Open.
 Run `verify-checksums.sh` first to compare every file with the folder's `SHA256SUMS`.
 
 The in-package helpers (`Verify-Checksums.ps1`, `verify-checksums.sh`) only check a folder against the `SHA256SUMS` inside
