@@ -4,7 +4,7 @@ import { scanQrImage } from '../core/archive/qr-scan';
 import { MAX_QR_IMAGE_BYTES } from '../core/archive/qr-image';
 import { parseProof } from '../core/ots/codec';
 import { isAbort } from '../core/errors';
-import { announce, dropZone, el, setChildren } from './dom';
+import { dropZone, el, setChildren } from './dom';
 import { downloadLink, revokeOwner } from './download';
 import { archiveText as t } from './archive-strings';
 
@@ -104,18 +104,19 @@ export function archivalRecoveryPanel(): { root: HTMLElement; relabel(): void; d
     return next.length <= MAX_FILES && bytes <= MAX_TOTAL_BYTES;
   }
   function apply(next: Entry[]): void {
+    // A refused change must not disturb the running scan or a recovered receipt.
+    if (!fits(next)) { show('archive.scanLimit'); return; }
     stopWork(); clearResult();
-    const accepted = fits(next);
-    if (accepted) entries = next;
+    entries = next;
     render();
-    if (!accepted) show('archive.scanLimit');
-    else if (entries.length) show('archive.selected', { count: entries.length });
+    if (entries.length) show('archive.selected', { count: entries.length });
     else show('archive.scanHint');
   }
   function replace(files: File[]): void { apply(files.map(file => entryFor(file, nextKey++))); }
   function add(files: File[]): void {
     const same = (a: File, b: File): boolean => a.name === b.name && a.size === b.size && a.lastModified === b.lastModified;
     const fresh = files.filter(file => !entries.some(entry => same(entry.file, file)));
+    if (!fresh.length) { show('archive.duplicate'); return; }
     apply([...entries, ...fresh.map(file => entryFor(file, nextKey++))]);
   }
   function remove(entry: Entry): void {
@@ -124,13 +125,30 @@ export function archivalRecoveryPanel(): { root: HTMLElement; relabel(): void; d
     if (entries.length) run.focus(); else primary.querySelector('input')?.focus();
   }
 
+  /** A few names are enough to find the files; a long list would bury the message. */
+  function fileNames(positions: readonly number[]): string {
+    const names = positions.slice(0, 4).map(i => entries[i]!.file.name);
+    return names.join(', ') + (positions.length > names.length ? ', …' : '');
+  }
+
   /** Explain why the collected symbols do not yet make one certificate. Null when a full set is present. */
   function shortfall(): Parameters<typeof t> | null {
     const found = certificateProgress(entries.map(entry => entry.frames));
     if (!found?.length) return ['archive.noSymbols'];
-    if (found.length > 1) return ['archive.mixed', { ids: found.map(c => c.id).join(', ') }];
+    if (found.length > 1) {
+      const ids = [...new Set(found.map(c => c.id))];
+      // One identifier with differing totals is one receipt printed twice, not a foreign certificate.
+      if (ids.length === 1 && new Set(found.map(c => c.total)).size > 1) {
+        // Language-neutral entries, so switching language relabels the whole message.
+        const printings = found.map(c => `${c.total} QR: ${fileNames(c.sources)}`).join('; ');
+        return ['archive.layouts', { printings }];
+      }
+      return ['archive.mixed', { ids: ids.join(', ') }];
+    }
     const only = found[0]!;
-    if (only.conflicting.length) return ['archive.conflict', { symbols: symbolRanges(only.conflicting) }];
+    if (only.conflicting.length) {
+      return ['archive.conflict', { symbols: symbolRanges(only.conflicting), files: fileNames(only.conflictSources) }];
+    }
     if (!only.missing.length) return null;
     const pages = [...new Set(only.missing.map(printedPage))];
     return ['archive.missing', { have: only.present.length, total: only.total, missing: symbolRanges(only.missing),
@@ -199,10 +217,18 @@ export function archivalRecoveryPanel(): { root: HTMLElement; relabel(): void; d
     target.files = transfer.files;
     target.dispatchEvent(new Event('change'));
     show('archive.loaded', { name: recovered.name });
-    announce(status.textContent ?? '', root);
     // Verify rebuilds its inputs on change, so look the original-file control up again.
     document.getElementById('verify-file')?.focus();
   }
+
+  // A file dropped beside the drop box would otherwise replace the app and lose every decoded symbol.
+  const acceptDrag = (event: DragEvent): void => {
+    if (event.defaultPrevented || !event.dataTransfer?.types.includes('Files')) return;
+    event.preventDefault();
+    if (event.type === 'drop') add(Array.from(event.dataTransfer.files));
+  };
+  root.addEventListener('dragover', acceptDrag);
+  root.addEventListener('drop', acceptDrag);
 
   for (const node of [heading, intro, primary, list, more, run, stop, reset, progress, status, result]) root.appendChild(node);
   render();
