@@ -109,10 +109,14 @@ test('a click on Create receipt does not make the page jump', async ({ page, con
   await context.route('https://*/digest', async (route) => { await held; await route.fallback(); });
   await page.goto('/index.html#stamp');
   await addNote(page);
-  await page.locator('#stamp .primary.big').evaluate((button) => button.scrollIntoView({ block: 'end' }));
+  await page.locator('#stamp .primary.big').evaluate((button) => {
+    button.scrollIntoView({ block: 'end' });
+    // Taken at the click itself: the test runner may scroll the button into view first.
+    addEventListener('click', () => { document.documentElement.dataset.at = String(Math.round(scrollY)); }, { capture: true, once: true });
+  });
   const scrolled = (): Promise<number> => page.evaluate(() => Math.round(scrollY));
-  const before = await scrolled();
   await page.getByRole('button', { name: 'Create receipt' }).click();
+  const before = Number(await page.locator('html').getAttribute('data-at'));
   await expect(page.locator('#stamp .stamp-result')).toBeFocused();
   expect(await scrolled()).toBe(before);
   release();
@@ -122,8 +126,8 @@ test('a click on Create receipt does not make the page jump', async ({ page, con
 
 test('keyboard focus moves to the Advanced heading after Restore defaults', async ({ page }) => {
   await page.goto('/index.html#settings');
-  await page.locator('#min-cal').fill('1');
-  await page.locator('#min-cal').blur();
+  await page.locator('#settings .advanced input[type=checkbox]').first().uncheck();
+  await expect(page.getByRole('button', { name: 'Restore defaults' })).toBeEnabled();
   await page.getByRole('button', { name: 'Restore defaults' }).focus();
   await page.keyboard.press('Enter');
   await expect(page.getByRole('heading', { name: 'Advanced' })).toBeFocused();
