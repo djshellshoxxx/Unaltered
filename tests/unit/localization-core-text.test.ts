@@ -22,6 +22,11 @@ const EXEMPT: Record<string, string> = {
   'Invalid hexadecimal text.': 'internal helper; UI input is pattern-checked before it gets there',
   'Invalid number.': 'internal serializer argument check',
   'The cross-check input is too large.': 'the hasher only cross-checks files within the limit',
+  // What the JPEG and PNG self-checks found. Shown only after a cleaner bug, as a labelled code for a bug report.
+  ...Object.fromEntries([
+    'missing SOI', 'bad marker alignment', 'data after EOI', 'forbidden marker 0x7', 'JFIF with thumbnail', 'JFIF thumbnail dimensions',
+    'truncated scan', 'no EOI', 'missing signature', 'truncated', 'invalid chunk length', 'forbidden chunk 7', 'bad crc', 'data after IEND', 'no IEND',
+  ].map((code) => [code, 'self-check diagnostic code, shown untranslated inside a translated message'])),
 };
 // 'Something went wrong.' is safeMessage()'s plain return value, which the scan does not collect; it has its own entry.
 
@@ -70,10 +75,17 @@ function scan(path: string): string[] {
     // Self-check results end up inside "Internal self-check failed: …".
     else if (ts.isReturnStatement(n) && n.expression && ts.isStringLiteral(n.expression) && /^[A-Z].* .*\.$/.test(n.expression.text)) found.push(n.expression.text);
   });
+  // Self-check findings are bare fragments, so they are collected by function rather than by shape.
+  walk(file, (n) => {
+    if (!ts.isFunctionDeclaration(n) || !n.name?.text.startsWith('selfCheck')) return;
+    walk(n, (r) => {
+      if (ts.isReturnStatement(r) && r.expression) literals(r.expression);
+    });
+  });
   return found;
 }
 
-const messages = [...new Set(sources('src/core').flatMap(scan).filter((s) => / |^[A-Z][a-z]+\.?$/.test(s)))];
+const messages = [...new Set(sources('src/core').flatMap(scan).filter((s) => s in EXEMPT || / |^[A-Z][a-z]+\.?$/.test(s)))];
 
 describe('Spanish catalogue for core messages', () => {
   afterEach(() => setLang('en'));
@@ -95,6 +107,13 @@ describe('Spanish catalogue for core messages', () => {
     expect(new Set(messages.map(coreKey)).size).toBe(messages.length);
     for (const m of messages) expect(matchingEntries(m).length, m).toBeLessThanOrEqual(1);
     for (const [en] of CORE_ES_PATTERNS) expect(matchingEntries(en.replace(/[#*]/g, '7')), en).toEqual([en]);
+  });
+
+  it('labels self-check codes as diagnostics and accepts an empty chunk name', () => {
+    setLang('es');
+    expect(coreText('Internal self-check failed: no IEND')).toBe('Falló la comprobación interna (código de diagnóstico: no IEND)');
+    // A WAV chunk id of four spaces trims to nothing.
+    expect(coreText('unknown chunk ()')).toBe('bloque desconocido ()');
   });
 
   it('keys every exact entry by the English text written beside it', () => {

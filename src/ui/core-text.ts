@@ -175,7 +175,8 @@ export const CORE_ES_PATTERNS: readonly (readonly [string, string])[] = [
   ['The server answered with status #.', 'El servidor respondió con el estado #.'],
   ['Only # of the # required calendar servers accepted the fingerprint.', 'Solo # de los # servidores de calendario necesarios aceptaron la huella.'],
   ['A block explorer answered with status #.', 'Un explorador de bloques respondió con el estado #.'],
-  ['Internal self-check failed: *', 'Falló la comprobación interna: *'],
+  // The captured text is a diagnostic code (or a translated audio self-check), so it is labelled as one.
+  ['Internal self-check failed: *', 'Falló la comprobación interna (código de diagnóstico: *)'],
   ['Hidden data after the end of the image (# bytes)', 'Datos ocultos tras el final de la imagen (# bytes)'],
   ['Other application data (APP#)', 'Otros datos de aplicación (APP#)'],
   ['Other data (*)', 'Otros datos (*)'],
@@ -189,7 +190,7 @@ const HOLE = /[#*]/g;
 const patterns = CORE_ES_PATTERNS.map(([en, es]) => ({
   en,
   es,
-  re: new RegExp(`^${en.replace(/[.+?^${}()|[\]\\]/g, '\\$&').replace(HOLE, (h) => (h === '#' ? '(\\d+)' : '(.+)'))}$`),
+  re: new RegExp(`^${en.replace(/[.+?^${}()|[\]\\]/g, '\\$&').replace(HOLE, (h) => (h === '#' ? '(\\d+)' : '(.*)'))}$`),
 }));
 
 export const coreKey = (message: string): string => crc32(new TextEncoder().encode(message)).toString(36);
