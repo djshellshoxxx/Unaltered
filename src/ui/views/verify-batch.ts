@@ -88,8 +88,8 @@ function resultItem(item: BatchResult<BatchItem>): HTMLElement {
 
 export function mountBatch(owner: HTMLElement): BatchView {
   const root = el('section', { class: 'batch-verify' });
-  // item-name lets long file names wrap, so a narrow screen does not scroll sideways (NFR-8).
-  const output = el('div', { class: 'batch-results item-name', 'aria-live': 'polite' });
+  // .wrap breaks long file names, so a narrow screen does not scroll sideways (NFR-8).
+  const output = el('div', { class: 'batch-results wrap', 'aria-live': 'polite' });
   const actions = el('div', { class: 'actions' });
   let files: File[] = [];
   let receipts: File[] = [];

@@ -10,6 +10,8 @@ export interface CertificateProgress {
   missing: number[];
   /** Indices read with two different contents. */
   conflicting: number[];
+  /** Positions in the input list that hold any copy of a conflicting index. */
+  conflictSources: number[];
   /** Positions in the input list that hold at least one frame of this certificate. */
   sources: number[];
 }
@@ -33,7 +35,7 @@ export function symbolRanges(indices: readonly number[]): string {
 
 /** Group frames by the header fields that must agree within one certificate. Returns null if any is not a v1 frame. */
 export function certificateProgress(inputs: readonly (readonly Uint8Array[])[]): CertificateProgress[] | null {
-  const groups = new Map<string, { id: string; total: number; parts: Map<number, string>; conflicting: Set<number>; sources: Set<number> }>();
+  const groups = new Map<string, { id: string; total: number; parts: Map<number, string>; conflicting: Set<number>; holders: Map<number, Set<number>>; sources: Set<number> }>();
   for (const [source, frames] of inputs.entries()) {
     for (const frame of frames) {
       if (frame.length <= 80 || frame.length > 2953 || String.fromCharCode(...frame.subarray(0, 8)) !== 'UOTSQR01') return null;
@@ -43,11 +45,14 @@ export function certificateProgress(inputs: readonly (readonly Uint8Array[])[]):
       if (!total || total > 4096 || index >= total) return null;
       const key = hex(frame.subarray(12, 28)) + hex(frame.subarray(32, 76));
       let group = groups.get(key);
-      if (!group) groups.set(key, group = { id: hex(frame.subarray(12, 16)), total, parts: new Map(), conflicting: new Set(), sources: new Set() });
+      if (!group) groups.set(key, group = { id: hex(frame.subarray(12, 16)), total, parts: new Map(), conflicting: new Set(), holders: new Map(), sources: new Set() });
       const content = hex(frame);
       const previous = group.parts.get(index);
       if (previous !== undefined && previous !== content) group.conflicting.add(index);
       group.parts.set(index, content);
+      let held = group.holders.get(index);
+      if (!held) group.holders.set(index, held = new Set());
+      held.add(source);
       group.sources.add(source);
     }
   }
@@ -57,6 +62,7 @@ export function certificateProgress(inputs: readonly (readonly Uint8Array[])[]):
     present: [...group.parts.keys()].sort((a, b) => a - b),
     missing: Array.from({ length: group.total }, (_, i) => i).filter(i => !group.parts.has(i)),
     conflicting: [...group.conflicting].sort((a, b) => a - b),
+    conflictSources: [...new Set([...group.conflicting].flatMap(index => [...group.holders.get(index)!]))].sort((a, b) => a - b),
     sources: [...group.sources].sort((a, b) => a - b),
   }));
 }

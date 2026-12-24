@@ -274,7 +274,7 @@ export function createUpgradePanel(): UpgradePanel {
 
   function renderBatch(b: BatchRun): Child[] {
     const progress = el('p', { role: 'status', class: 'upgrade-progress' }, progressText(b));
-    const list = el('ul', { class: 'upgrade-items' }, ...b.items.map(renderItem));
+    const list = el('ul', { class: 'upgrade-items result-list' }, ...b.items.map(renderItem));
     if (b.state === 'running') {
       live = { progress, list };
       return [progress, list];

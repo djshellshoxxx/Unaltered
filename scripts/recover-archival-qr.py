@@ -86,12 +86,23 @@ def main() -> int:
         return 1
     try:
         # Exclusive creation: the output may be somebody's only copy of another receipt.
-        with args.output.open("xb") as handle:
-            handle.write(receipt)
+        handle = args.output.open("xb")
     except FileExistsError:
         print(f"Output already exists and was not changed: {args.output}", file=sys.stderr)
         return 3
     except OSError:
+        print(f"Could not write: {args.output}", file=sys.stderr)
+        return 3
+    try:
+        with handle:
+            handle.write(receipt)
+    except OSError:
+        # This run created the file, so a truncated one is removed rather than left to pass for a receipt.
+        try:
+            args.output.unlink()
+        except OSError:
+            print(f"Could not write; delete the incomplete file: {args.output}", file=sys.stderr)
+            return 3
         print(f"Could not write: {args.output}", file=sys.stderr)
         return 3
     print(f"Recovered {len(receipt)} bytes; SHA-256: {hashlib.sha256(receipt).hexdigest()}")

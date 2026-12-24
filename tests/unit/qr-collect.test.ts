@@ -18,6 +18,7 @@ describe('certificateProgress', () => {
     expect(certificateProgress([a, b])!.map(c => c.sources)).toEqual([[0], [1]]);
     const damaged = a[2]!.slice(); damaged[90]! ^= 1;
     expect(certificateProgress([a, [damaged]])![0]!.conflicting).toEqual([2]);
+    expect(certificateProgress([[a[0]!], [a[2]!], [damaged]])![0]!.conflictSources).toEqual([1, 2]);
   });
   it('refuses anything that is not a version 1 frame', async () => {
     const [frame] = await encodeReceiptFrames(receipt(3), 300);
