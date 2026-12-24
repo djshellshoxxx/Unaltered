@@ -62,6 +62,11 @@ function csp({ scriptSrc, styleSrc, workerSrc }) {
 }
 
 // ---- bundles --------------------------------------------------------------------------------------------------
+// Every bundle built here is recorded for the SR-4 gate, so a new worker cannot be left out of it.
+const bundles = [];
+// Worker sources are inlined into main.js, so their notices ride on main.js's banner: each further copy costs about
+// 5 KiB gzip. The hash worker keeps its own, which the license contract (distributed-license.test.ts) reads.
+const noticed = new Set(['src/main.ts', 'src/core/hash/hasher.worker.ts']);
 async function bundle(entry, define) {
   const res = await build({
     absWorkingDir: root,
@@ -73,13 +78,14 @@ async function bundle(entry, define) {
     platform: 'browser',
     minify: true,
     legalComments: 'none',
-    banner: { js: licenseBanner },
+    banner: noticed.has(entry) ? { js: licenseBanner } : {},
     charset: 'ascii',
     sourcemap: false,
     define,
     logLevel: 'error',
   });
   if (res.outputFiles.length !== 1) throw new Error('unexpected esbuild output');
+  bundles.push([entry, res.outputFiles[0].text]);
   return res.outputFiles[0].text;
 }
 
@@ -95,6 +101,7 @@ const cliJs = (
   await build({ absWorkingDir: root, entryPoints: ['src/cli/main.ts'], bundle: true, write: false, format: 'esm', target: 'node22', platform: 'node', minify: true, legalComments: 'none', charset: 'ascii', logLevel: 'error', banner: { js: `#!/usr/bin/env node\n${licenseBanner}` } })
 ).outputFiles[0].text;
 const cliName = `unaltered-cli-${version}.mjs`;
+bundles.push([cliName, cliJs]);
 const css = read('src/styles.css') + read('src/core/archive/qr-print.css');
 const template = read('src/index.html');
 // Only the builder may insert script/style/link tags: their bytes are SRI- or CSP-hash-pinned below. Searching generated
@@ -162,7 +169,7 @@ if (JSON.stringify(inlined('style')) !== JSON.stringify([css])) throw new Error(
 // (e.g. '"') and then skips real code. Text that merely mentions these words fails too; rephrase it. This is a text check
 // on minified output; the CSP (no 'unsafe-eval') is the runtime control.
 const codeGen = /\beval\b|\bFunction\b(?!\s*\.\s*prototype\b)/;
-for (const [name, code] of [['hash worker', workerJs], ['multi-file page', mainMulti], ['single-file page', mainSingle], ['CLI', cliJs]]) {
+for (const [name, code] of bundles) {
   if (codeGen.test(code)) throw new Error(`eval found in bundle: ${name}`);
 }
 
