@@ -4,11 +4,12 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { appendFileSync, chmodSync, cpSync, existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from 'node:fs';
+import { appendFileSync, chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, test } from 'node:test';
 import { fileURLToPath } from 'node:url';
+import { runInNewContext } from 'node:vm';
 import { gunzipSync } from 'node:zlib';
 
 const repo = fileURLToPath(new URL('../..', import.meta.url));
@@ -169,7 +170,9 @@ test('web and portable artifacts contain only declared runtime and distribution 
   const common = ['favicon.png', 'index.html', 'main.js', 'styles.css', `${prefix}.html`, `unaltered-cli-${version}.mjs`, 'LICENSE', 'README.txt', 'SHA256SUMS'];
   for (const [i, launcher] of ['Open-Unaltered.cmd', 'open-unaltered.sh', 'Open-Unaltered.command'].entries()) {
     const p = packages[i];
-    assert.deepEqual([...p.files.keys()].sort(), [...common, p.helper, launcher].sort(), p.archive);
+    const wrapper = p.os === 'windows' ? 'unaltered.cmd' : 'unaltered';
+    assert.deepEqual([...p.files.keys()].sort(), [...common, p.helper, launcher, wrapper].sort(), p.archive);
+    assert.ok(parseSums(text(p.files.get('SHA256SUMS'))).has(wrapper), `${p.os}: ${wrapper} is listed in SHA256SUMS`);
   }
 });
 
@@ -309,6 +312,7 @@ test('the build code changes when only the CSP changes', () => {
 for (const [label, file, line] of [
   ['Function() called without new in the hashing worker', 'src/core/hash/hasher.worker.ts', "(globalThis as Record<string, unknown>).probe = Function('return this')();"],
   ['an indirect eval in the hashing worker', 'src/core/hash/hasher.worker.ts', "(globalThis as Record<string, unknown>).probe = (0, eval)('6*7');"],
+  ['an indirect eval in the QR scan worker', 'src/core/archive/qr-scan.worker.ts', "(globalThis as Record<string, unknown>).probe = (0, eval)('6*7');"],
   ['an indirect eval in the page script', 'src/main.ts', "(globalThis as Record<string, unknown>).probe = (0, eval)('6*7');"],
   // The old gate skipped "string literals" by quote matching, lost track at a quote inside another literal, and missed
   // even this at the end of the page script.
@@ -318,7 +322,163 @@ for (const [label, file, line] of [
   test(`the build refuses ${label} (SR-4)`, () => {
     const r = build((dir) => appendFileSync(join(dir, file), `\n${line}\n`));
     assert.notEqual(r.status, 0, `build succeeded: ${r.output}`);
-    assert.match(r.output, /eval found in bundle/);
+    // The page script carries the worker sources, so only the named bundle shows that the worker itself was scanned.
+    const bundle = file === 'src/cli/main.ts' ? `unaltered-cli-${version}.mjs` : file;
+    assert.ok(r.output.includes(`eval found in bundle: ${bundle}`), r.output);
     assert.equal(existsSync(join(r.dist, 'SHA256SUMS')), false);
   });
 }
+
+// ---- 6. command-line wrappers ------------------------------------------------------------------------------------
+
+const cliName = `unaltered-cli-${version}.mjs`;
+const posix = process.platform !== 'win32';
+/** A package unpacked into a folder whose name needs quoting everywhere. */
+function unpack(p, name = "pkg with space & 100% $HOME 'q' !x") {
+  const dir = join(tempDir(), name);
+  mkdirSync(dir);
+  for (const [file, data] of p.files) writeFileSync(join(dir, file), data);
+  return dir;
+}
+const awkward = ['plain', 'two words', '"double"', "it's", '100%PATH%', 'bang!', 'a&b|c', '$HOME', '`id`', '*', '', '-n', '--', 'back\\slash'];
+/** Replaces the CLI with a probe that prints its arguments and exits with a code of its own. */
+const probe = (dir) => writeFileSync(join(dir, cliName), 'process.stdout.write(JSON.stringify(process.argv.slice(2)));process.exitCode=7;\n');
+
+test('the Linux and macOS packages record the command-line wrapper as executable', () => {
+  const tar = gunzipSync(readFileSync(join(base.dist, `${prefix}-linux.tar.gz`)));
+  let linuxMode;
+  for (let at = 0; at + 512 <= tar.length && tar[at] !== 0;) {
+    const name = tar.toString('ascii', at, at + 100).replace(/\0[\s\S]*$/, '');
+    if (name === `${prefix}/unaltered`) linuxMode = parseInt(tar.toString('ascii', at + 100, at + 107), 8);
+    at += 512 + Math.ceil(parseInt(tar.toString('ascii', at + 124, at + 136), 8) / 512) * 512;
+  }
+  assert.equal(linuxMode, 0o755);
+  const zip = readFileSync(join(base.dist, `${prefix}-macos.zip`));
+  let macMode;
+  for (let i = zip.indexOf('PK\x01\x02'); i >= 0; i = zip.indexOf('PK\x01\x02', i + 4)) {
+    if (zip.toString('ascii', i + 46, i + 46 + zip.readUInt16LE(i + 28)) === `${prefix}/unaltered`) macMode = zip.readUInt32LE(i + 38) >>> 16;
+  }
+  assert.equal(macMode, 0o100755);
+});
+
+test('the sh wrapper passes every argument unchanged and returns the CLI exit code', { skip: !posix }, () => {
+  const dir = unpack(packages[1]);
+  probe(dir);
+  for (const argv of [[join(dir, 'unaltered')], ['sh', join(dir, 'unaltered')]]) {
+    if (argv.length === 1) chmodSync(argv[0], 0o755);
+    const run = spawnSync(argv[0], [...argv.slice(1), ...awkward], { encoding: 'utf8' });
+    assert.equal(run.status, 7, run.stderr);
+    assert.deepEqual(JSON.parse(run.stdout), awkward);
+  }
+});
+
+test('the sh wrapper finds its package through symlinks, a relative path and a hostile CDPATH', { skip: !posix }, () => {
+  const root = tempDir();
+  const dir = join(root, 'pkg dir');
+  mkdirSync(dir);
+  for (const [file, data] of packages[1].files) writeFileSync(join(dir, file), data);
+  chmodSync(join(dir, 'unaltered'), 0o755);
+  probe(dir);
+  const bin = join(root, 'my bin');
+  mkdirSync(bin);
+  symlinkSync(join(dir, 'unaltered'), join(bin, 'absolute'));
+  symlinkSync('absolute', join(bin, 'chain'));
+  symlinkSync(join('..', 'pkg dir', 'unaltered'), join(bin, 'relative'));
+  symlinkSync(dir, join(root, 'dirlink'));
+  // A decoy of the same relative name, reachable only if CDPATH is honoured.
+  const decoy = join(root, 'decoy', 'pkg dir');
+  mkdirSync(decoy, { recursive: true });
+  writeFileSync(join(decoy, cliName), 'process.exitCode=99;\n');
+  for (const command of [join(bin, 'absolute'), join(bin, 'chain'), join(bin, 'relative'), join(root, 'dirlink', 'unaltered'), 'pkg dir/unaltered']) {
+    const run = spawnSync('sh', [command, 'ok'], { cwd: root, encoding: 'utf8', env: { ...process.env, CDPATH: join(root, 'decoy') } });
+    assert.equal(run.status, 7, `${command}: ${run.stderr}`);
+  }
+});
+
+test('the sh wrapper says what is wrong when node is missing or too old', { skip: !posix }, () => {
+  const dir = unpack(packages[1], 'pkg');
+  probe(dir);
+  const tools = tempDir();
+  for (const tool of ['dirname', 'readlink']) {
+    symlinkSync(spawnSync('sh', ['-c', `command -v ${tool}`], { encoding: 'utf8' }).stdout.trim(), join(tools, tool));
+  }
+  const run = () => spawnSync('/bin/sh', [join(dir, 'unaltered'), 'hash', 'x'], { encoding: 'utf8', env: { PATH: tools } });
+  const missing = run();
+  assert.equal(missing.status, 1);
+  assert.match(missing.stderr, /Node\.js 22 or newer is required, and no "node" was found/);
+  writeFileSync(join(tools, 'node'), '#!/bin/sh\nexit 1\n', { mode: 0o755 });
+  const old = run();
+  assert.equal(old.status, 1);
+  assert.match(old.stderr, /older or does not start/);
+  assert.ok(!old.stderr.includes(dir), 'no paths in the message (SR-8)');
+  assert.equal(old.stdout, '');
+});
+
+test('both wrappers require Node 22 or newer', () => {
+  for (const [p, name] of [[packages[0], 'unaltered.cmd'], [packages[1], 'unaltered'], [packages[2], 'unaltered']]) {
+    const check = /-e "([^"]+)"/.exec(text(p.files.get(name)))[1];
+    for (const [node, code] of [['18.20.4', 1], ['21.9.0', 1], ['22.0.0', 0], ['100.0.0', 0]]) {
+      let status;
+      runInNewContext(check, { process: { versions: { node }, exit: (c) => { status = c; } } });
+      assert.equal(status, code, `${name} with Node ${node}`);
+    }
+  }
+});
+
+test('unaltered.cmd has CRLF line ends and does not expand arguments twice or search the current folder', () => {
+  const raw = packages[0].files.get('unaltered.cmd').toString('utf8');
+  assert.doesNotMatch(raw, /(?<!\r)\n/);
+  const lines = raw.trimEnd().split('\r\n');
+  assert.equal(lines.at(-1), `node.exe "%~dp0${cliName}" %*`); // last line: its exit code is the script's
+  assert.ok(lines.includes('setlocal DisableDelayedExpansion'));
+  assert.ok(lines.includes('set "NoDefaultCurrentDirectoryInExePath=1"'));
+  assert.ok(!lines.some((l) => /^\s*call\b/i.test(l)));
+});
+
+test('unaltered.cmd passes arguments and the exit code through cmd.exe', { skip: posix }, () => {
+  const dir = unpack(packages[0], 'pkg with space & 100% (x) !y');
+  probe(dir);
+  const args = ['plain', 'two words', 'bang!', 'a&b|c', '100%', 'x(y)^z'];
+  const line = `"${join(dir, 'unaltered.cmd')}" ${args.map((a) => `"${a}"`).join(' ')}`;
+  const run = spawnSync('cmd.exe', ['/d', '/s', '/c', `"${line}"`], { encoding: 'utf8', windowsVerbatimArguments: true });
+  assert.equal(run.status, 7, run.stderr);
+  assert.deepEqual(JSON.parse(run.stdout), args);
+});
+
+// `&&` and `||` do not read %ERRORLEVEL% the way `cmd /c` reports it, so a failed verify must be checked through them
+// too: it must never take the success branch. The batch file is run without `call`, as typed at a prompt.
+test('unaltered.cmd takes the failure branch of && and || when it fails', { skip: posix }, () => {
+  const dir = unpack(packages[0], 'pkg with space');
+  probe(dir);
+  const branch = (env) => {
+    const line = `"${join(dir, 'unaltered.cmd')}" x && echo took-success || echo took-failure`;
+    return spawnSync(process.env.ComSpec, ['/d', '/s', '/c', `"${line}"`], { encoding: 'utf8', env, windowsVerbatimArguments: true }).stdout;
+  };
+  assert.match(branch(process.env), /took-failure/, 'non-zero exit of the command line');
+  const noNodeEnv = Object.fromEntries(Object.entries(process.env).filter(([key]) => key.toUpperCase() !== 'PATH'));
+  noNodeEnv.PATH = join(process.env.SystemRoot, 'System32');
+  assert.match(branch(noNodeEnv), /took-failure/, 'no node on PATH');
+});
+
+test('the command-line wrapper runs the packaged CLI for real', { skip: !posix }, () => {
+  const dir = unpack(packages[1]);
+  const file = join(dir, "a file 'with' %odd% & !names.txt");
+  writeFileSync(file, 'hello\n');
+  const run = spawnSync('sh', [join(dir, 'unaltered'), 'hash', file], { encoding: 'utf8' });
+  assert.equal(run.status, 0, run.stderr);
+  assert.ok(run.stdout.replace(/\s/g, '').includes(sha256(Buffer.from('hello\n'))), run.stdout);
+  const missing = spawnSync('sh', [join(dir, 'unaltered'), 'hash', join(dir, 'absent')], { encoding: 'utf8' });
+  assert.equal(missing.status, 1);
+});
+
+test('the Linux checksum helper checks its own folder, whatever CDPATH says', (t) => {
+  if (!posix || spawnSync('sha256sum', ['--version']).error) return t.skip('needs sh and sha256sum');
+  const root = tempDir();
+  for (const sub of ['pkg', join('decoy', 'pkg')]) {
+    mkdirSync(join(root, sub), { recursive: true });
+    for (const [file, data] of packages[1].files) writeFileSync(join(root, sub, file), data);
+  }
+  appendFileSync(join(root, 'pkg', 'main.js'), 'damaged');
+  const run = spawnSync('sh', ['pkg/verify-checksums.sh'], { cwd: root, encoding: 'utf8', env: { ...process.env, CDPATH: join(root, 'decoy') } });
+  assert.notEqual(run.status, 0, `${run.stdout}${run.stderr}`);
+});
