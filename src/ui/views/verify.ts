@@ -1,5 +1,5 @@
 import { sha256 } from '@noble/hashes/sha2.js';
-// Verify view (FR-7, FR-8, FR-11); receipt upgrade (FR-6) is mounted from its own module.
+// Verify view (FR-7, FR-8, FR-11); receipt upgrade (FR-6) and the offline header check are mounted from their own modules.
 import { archivalCertificateControls, type ArchivalCertificateView } from '../archival-certificate';
 import { fromHex, groupHex, toHex } from '../../core/bytes';
 import { createVerificationReportJson } from '../../core/reports/verification';
@@ -17,6 +17,7 @@ import { verifyConfigFromSettings } from '../state';
 import { t, type StringKey } from '../strings';
 import { localNodeInstructions } from './about';
 import { createUpgradePanel } from './upgrade';
+import { createOfflinePanel } from './offline-header';
 
 const ICON: Record<VerifyState, string> = { VERIFIED: '✔', PENDING: '⏳', NO_MATCH_FILE: '✖', INVALID_PROOF: '✖', SOURCES_DISAGREE: '⚠', UNREACHABLE: '⚠' };
 const TITLE: Record<VerifyState, StringKey> = {
@@ -78,6 +79,7 @@ export function mountVerify(root: HTMLElement): VerifyView {
   const actions = el('div', { class: 'actions' });
   const out = el('div', { class: 'verify-result', 'aria-live': 'polite' });
   const upgradePanel = createUpgradePanel();
+  const offlinePanel = createOfflinePanel();
   let shown: Shown = null;
 
   function show(next: Shown): void {
@@ -352,6 +354,7 @@ export function mountVerify(root: HTMLElement): VerifyView {
       inputs,
       actions,
       out,
+      offlinePanel.root,
       el('hr'),
       batchRoot,
       el('hr'),
@@ -379,6 +382,7 @@ export function mountVerify(root: HTMLElement): VerifyView {
       renderInputs();
       renderActions();
       upgradePanel.relabel();
+      offlinePanel.relabel();
       renderBatch();
       if (shown?.kind === 'report') shown.certificate.relabel();
       setChildren(out, render(shown));

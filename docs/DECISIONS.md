@@ -225,3 +225,20 @@ on `404`, a readable 404 is shown as ordinary pending and no canary is sent. **L
 the 2026-11-11 container, whose proxy refuses the calendars):
 `npm run build && UNALTERED_LIVE_LIVENESS=1 npx playwright test tests/e2e/liveness-live.spec.ts --retries=0` on a host
 that reaches the calendars must show all three as reachable.
+
+---
+
+## ADR-017: Offline header check in the browser
+**Status:** Accepted for agent review on 2026-12-24.
+
+**Context.** The core and CLI can compare a receipt with a user-supplied block header
+([OFFLINE_VERIFICATION.md](OFFLINE_VERIFICATION.md)), but users of the web app and the single-file HTML could not.
+
+**Decision.** The Verify view has a collapsed "Check offline with a saved block header" section. It takes the file, the
+receipt and either a saved verification report or a typed height, block hash and 80-byte header, and calls
+`verifyWithTrustedHeader`. It makes no request. A match is titled "Matches the header you supplied", never "Verified",
+has its own icon and states that chain membership and height come from the user's source, that Bitcoin consensus was not
+checked, and that a report received with the receipt from an untrusted party adds no assurance.
+
+**Consequences.** (+) An offline comparison without installing the CLI. (-) Its value is only that of the header's
+source; the online explorer quorum (ADR-006) is unchanged and remains the only path to `VERIFIED`.
