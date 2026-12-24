@@ -63,6 +63,9 @@ export function cleanWav(input: Uint8Array): AudioResult {
       sawFmt = true;
     } else if (id === 'data') {
       if (!sawFmt || sawData) return rej('The WAV header is malformed.');
+      // An interrupted or streamed recording keeps the zero it started with, and players read to the end of the file.
+      // Here the samples would be dropped as unknown chunks or trailing data, leaving a copy without sound.
+      if (len === 0) return rej('The WAV header gives no length for the audio. The recording may be unfinished.');
       sawData = true;
     }
     if (WAV_KEEP.has(id)) {

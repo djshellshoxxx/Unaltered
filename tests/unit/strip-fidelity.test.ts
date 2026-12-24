@@ -3,6 +3,7 @@
 import { deflateSync, inflateSync } from 'node:zlib';
 import { describe, expect, it } from 'vitest';
 import { concat, toHex } from '../../src/core/bytes';
+import { stripMetadata } from '../../src/core/strip';
 import { cleanMp3, cleanWav, selfCheckAudio } from '../../src/core/strip/audio';
 import { cleanJpeg, selfCheckJpeg } from '../../src/core/strip/jpeg';
 import { cleanPng } from '../../src/core/strip/png';
@@ -187,6 +188,37 @@ describe('WAV whose last chunk has an odd length and no pad byte', () => {
     const w = concat(base.subarray(0, 36), odd, base.subarray(36));
     new DataView(w.buffer).setUint32(4, w.length - 8, true);
     expect(cleanWav(w).kind).toBe('rejected');
+  });
+});
+
+describe('WAV whose header never got the length of its audio', () => {
+  // A recorder that is interrupted, or writes to a pipe, leaves the size it started with. Players then read to the end
+  // of the file, but here nothing says where the audio stops, so it must never be dropped as something else.
+  const LENGTHLESS = 'The WAV header gives no length for the audio. The recording may be unfinished.';
+  const withSizes = (samples: Uint8Array, riff: number | null, data: number): Uint8Array => {
+    const w = makeWav({ samples });
+    const dv = new DataView(w.buffer);
+    if (riff !== null) dv.setUint32(4, riff, true);
+    dv.setUint32(40, data, true);
+    return w;
+  };
+  const sound = Uint8Array.from({ length: 64 }, (_, i) => i + 1);
+
+  it('refuses a zero length instead of returning a copy without sound', async () => {
+    for (const [label, input] of [
+      ['container ends at the empty chunk', withSizes(sound, 36, 0)],
+      ['container covers the file', withSizes(sound, null, 0)],
+      ['silence, which also reads as empty chunks', withSizes(new Uint8Array(64), null, 0)],
+      ['nothing recorded', withSizes(new Uint8Array(), null, 0)],
+    ] as const) {
+      expect(cleanWav(input), label).toEqual({ kind: 'rejected', reason: LENGTHLESS });
+      expect(await stripMetadata(new Blob([input as BlobPart])), label).toEqual({ kind: 'rejected', reason: LENGTHLESS });
+    }
+  });
+
+  it('refuses the largest length, the other placeholder', () => {
+    expect(cleanWav(withSizes(sound, 0xffffffff, 0xffffffff)).kind).toBe('rejected');
+    expect(cleanWav(withSizes(sound, null, 0xffffffff)).kind).toBe('rejected');
   });
 });
 
