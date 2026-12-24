@@ -30,6 +30,8 @@ interface Item {
   hash: HashResult | null;
   progress: number;
   busy: boolean;
+  /** Set while the cleaning choice, which had the focus, is hidden for processing. */
+  toggled: boolean;
   queued: boolean;
   error: ItemError | null;
   downloadedCleaned: boolean;
@@ -255,7 +257,11 @@ export function mountStamp(root: HTMLElement): StampView {
         el(
           'label',
           { class: 'check' },
-          el('input', { type: 'checkbox', checked: it.strip, disabled: stamping, onchange: (e: Event) => ((it.strip = (e.target as HTMLInputElement).checked), enqueue(it)) }),
+          el('input', { type: 'checkbox', 'data-key': 'strip', checked: it.strip, disabled: stamping, onchange: (e: Event) => {
+            it.strip = (e.target as HTMLInputElement).checked;
+            it.toggled = document.activeElement === e.target;
+            enqueue(it);
+          } }),
           el('span', {}, t('stamp.stripLabel')),
         ),
       );
@@ -345,7 +351,12 @@ export function mountStamp(root: HTMLElement): StampView {
     setChildren(it.card, ...kids);
     // Cancel/cleaning controls may disappear during a transition. Never leave focus on a detached control or move it
     // to an unrelated row action that happens to occupy the same position.
-    if (hadFocus && !it.card.contains(document.activeElement)) root.querySelector<HTMLElement>('#stamp-file')?.focus();
+    // The cleaning choice comes back after processing, so its focus waits at the card.
+    if (hadFocus && !it.card.contains(document.activeElement)) (it.toggled ? it.card : root.querySelector<HTMLElement>('#stamp-file'))?.focus();
+    if (!it.busy && it.toggled) {
+      it.toggled = false;
+      if (document.activeElement === it.card) it.card.querySelector<HTMLElement>('[data-key="strip"]')?.focus();
+    }
   }
 
   function shareRow(it: Item): Node | null {
@@ -514,6 +525,7 @@ export function mountStamp(root: HTMLElement): StampView {
         hash: null,
         progress: 0,
         busy: true,
+        toggled: false,
         queued: true,
         error: null,
         downloadedCleaned: false,
@@ -525,7 +537,7 @@ export function mountStamp(root: HTMLElement): StampView {
         label: '',
         savedToList: null,
         abort: new AbortController(),
-        card: el('div', { class: 'card item', role: 'listitem' }),
+        card: el('div', { class: 'card item', role: 'listitem', tabindex: '-1' }),
       };
       items.push(it);
       list.appendChild(it.card);

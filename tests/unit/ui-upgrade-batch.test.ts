@@ -88,6 +88,20 @@ describe('batch upgrade', () => {
     for (const name of ['a.jpg.upgraded.ots', 'b.jpg.upgraded.ots', 'c.jpg.upgraded.ots']) expect(text).toContain(name);
   });
 
+  it('does not say that Bitcoin data was added when the receipt already held the same data', async () => {
+    // As the reference client leaves it: the completed path beside the pending entry it came from.
+    const digest = sha256(Uint8Array.of(1));
+    const end: TsNode = { msg: sha256(digest), attestations: [{ kind: 'bitcoin', height: 800_000 }], children: [] };
+    const both = serializeProof({ digest, root: { msg: digest, attestations: [{ kind: 'pending', uri: ALICE }], children: [{ op: { kind: 'sha256' }, node: end }] } });
+    choose(fileOf('a.ots', both));
+    await run(t('upgrade.alreadyConfirmed'));
+    expect(out().textContent).not.toContain(t('upgrade.confirmed'));
+    expect(links()).toHaveLength(1); // the shorter receipt is still offered
+    choose(fileOf('a.ots', both), fileOf('b.ots', (await stamped(1))[0]!));
+    await run();
+    expect(statuses()).toEqual(['present', 'added']);
+  });
+
   it('starts a new session for the next run', async () => {
     answer = async () => pendingReply();
     const [a, b] = await stamped(2);

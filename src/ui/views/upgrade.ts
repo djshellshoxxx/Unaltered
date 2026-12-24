@@ -54,7 +54,7 @@ async function upgradeOne(file: File, signal: AbortSignal, session: UpgradeSessi
 }
 
 function statusOf(r: UpgradeResult): ItemStatus {
-  if (r.status === 'bitcoin-confirmed') return r.changed ? 'added' : 'present';
+  if (r.status === 'bitcoin-confirmed') return r.bitcoinAdded ? 'added' : 'present';
   if (r.calendars.some((c) => c.unreadable)) return 'unanswered';
   if (r.calendars.some((c) => !c.ok)) return 'failed';
   return r.unknownCalendars.length > 0 ? 'unknown' : 'pending';
@@ -253,7 +253,7 @@ export function createUpgradePanel(): UpgradePanel {
     const r = next.result;
     const kids: Child[] = [];
     if (r.status === 'bitcoin-confirmed') {
-      kids.push(el('p', { class: 'notice warn', role: 'status' }, r.changed ? t('upgrade.confirmed') : t('upgrade.alreadyConfirmed')));
+      kids.push(el('p', { class: 'notice warn', role: 'status' }, t(r.bitcoinAdded ? 'upgrade.confirmed' : 'upgrade.alreadyConfirmed')));
     } else {
       kids.push(el('p', { class: 'notice pending', role: 'status' }, t('upgrade.stillPending')));
     }

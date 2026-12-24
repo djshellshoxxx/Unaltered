@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { hashBlob } from '../../src/core/hash/hasher';
+import { LIMITS } from '../../src/core/ots/types';
 import { verify, type VerifyReport } from '../../src/core/ots/verify';
 import { planEvidencePairs } from '../../src/core/reports/batch-pair';
 import { mountVerify } from '../../src/ui/views/verify';
@@ -123,6 +124,17 @@ describe('batch results', () => {
     expect(items()).toHaveLength(2);
     expect(items()[0]).toBe(first);
     expect(batch().querySelector('.trust')).toBe(trust);
+  });
+
+  it('leaves an oversized receipt to the core, so the report records the same verdict as the CLI', async () => {
+    select('batch-files', ['one.txt']);
+    const picker = root.querySelector('#batch-receipts')!;
+    picker.files = [new File([new Uint8Array(LIMITS.maxInputBytes * 2)], 'one.txt.ots')];
+    picker.dispatch('change');
+    click('.batch-verify', t('batch.run'));
+    await finished();
+    // Read no further than the parser needs to refuse it.
+    expect(vi.mocked(verify).mock.calls[0]![1]).toHaveLength(LIMITS.maxInputBytes + 1);
   });
 
   it('lets long file names wrap', () => {

@@ -8,7 +8,7 @@ import { sha256 } from '@noble/hashes/sha2.js';
 import { equalBytes, groupHex, toHex } from '../core/bytes';
 import { isAbort, UnalteredError } from '../core/errors';
 import { CROSS_CHECK_MAX } from '../core/hash/stream';
-import { calendarsOf, collectAttestations, createUpgradeSession, defaultStampConfig, parseProof, stampBatch, upgrade, type CalendarResult, type DetachedProof, type UpgradeResult } from '../core/ots';
+import { calendarsOf, collectAttestations, createUpgradeSession, defaultStampConfig, parseProof, stampBatch, upgrade, type CalendarResult, type UpgradeResult } from '../core/ots';
 import { MAX_STAMP_FILES } from '../core/ots/calendar';
 import { detectKind, MAX_STRIP_BYTES, stripMetadata, type FileKind, type StripOutcome } from '../core/strip';
 import {
@@ -162,17 +162,9 @@ interface UpgradeItem {
   error?: string;
 }
 
-function bitcoinClaims(proof: DetachedProof): Map<string, number> {
-  const found = new Map<string, number>();
-  for (const { node, attestation } of collectAttestations(proof.root)) {
-    if (attestation.kind === 'bitcoin') found.set(`${attestation.height}:${toHex(node.msg)}`, attestation.height);
-  }
-  return found;
-}
-
-function upgradeState(before: Map<string, number>, after: Map<string, number>, r: UpgradeResult): UpgradeState {
-  if ([...after.keys()].some((k) => !before.has(k))) return 'BITCOIN_ADDED';
-  if (after.size > 0) return 'BITCOIN_PRESENT';
+function upgradeState(heights: readonly number[], r: UpgradeResult): UpgradeState {
+  if (r.bitcoinAdded) return 'BITCOIN_ADDED';
+  if (heights.length > 0) return 'BITCOIN_PRESENT';
   if (r.calendars.some((c) => c.ok)) return 'PENDING';
   if (r.calendars.length > 0) return 'CALENDAR_FAILED';
   return r.unknownCalendars.length > 0 ? 'UNKNOWN_CALENDAR' : 'PENDING';
@@ -192,12 +184,11 @@ export async function upgradeCommand(args: readonly string[], io: CliIO, signal?
       const item: UpgradeItem = { receipt, result: 'ERROR', output: null, bitcoinHeights: [], calendars: [], unknownCalendars: [] };
       try {
         const ots = await readReceipt(receipt);
-        const before = bitcoinClaims(parseProof(ots));
         const r = await upgrade(ots, { ...defaultStampConfig(), signal, session });
         throwIfAborted(signal);
-        const after = bitcoinClaims(parseProof(r.ots));
-        item.result = upgradeState(before, after, r);
-        item.bitcoinHeights = [...new Set(after.values())].sort((a, b) => a - b);
+        const heights = collectAttestations(parseProof(r.ots).root).flatMap(({ attestation: a }) => (a.kind === 'bitcoin' ? [a.height] : []));
+        item.bitcoinHeights = [...new Set(heights)].sort((a, b) => a - b);
+        item.result = upgradeState(heights, r);
         item.calendars = r.calendars;
         item.unknownCalendars = r.unknownCalendars;
         if (r.changed) {

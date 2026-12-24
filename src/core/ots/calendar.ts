@@ -202,9 +202,14 @@ export function proofStatus(proof: DetachedProof): ProofStatus {
   return collectAttestations(proof.root).some((l) => l.attestation.kind === 'bitcoin') ? 'bitcoin-confirmed' : 'pending';
 }
 
+const bitcoinClaims = (proof: DetachedProof): string[] =>
+  collectAttestations(proof.root).flatMap(({ node, attestation: a }) => (a.kind === 'bitcoin' ? [`${a.height}:${toHex(node.msg)}`] : []));
+
 export interface UpgradeResult {
   ots: Uint8Array;
   changed: boolean;
+  /** A Bitcoin claim (block and commitment) that the input lacked. False when only a pending entry was dropped. Not verified. */
+  bitcoinAdded: boolean;
   status: ProofStatus;
   /** Pending calendars that are not on the allowlist and so were not contacted. */
   unknownCalendars: string[];
@@ -276,9 +281,11 @@ export async function upgrade(ots: Uint8Array, cfg: StampConfig): Promise<Upgrad
 
   // Compare against the canonical re-serialisation of the input so a receipt written by another tool with a different
   // (but equivalent) ordering is not reported as changed.
-  const before = toHex(serializeProof(parseProof(ots)));
+  const original = parseProof(ots);
+  const claimed = new Set(bitcoinClaims(original));
+  const before = toHex(serializeProof(original));
   const out = serializeProof(proof);
   const changed = toHex(out) !== before;
-  return { ots: out, changed, status: proofStatus(proof), unknownCalendars: [...unknown], calendars };
+  return { ots: out, changed, bitcoinAdded: bitcoinClaims(proof).some((c) => !claimed.has(c)), status: proofStatus(proof), unknownCalendars: [...unknown], calendars };
 }
 

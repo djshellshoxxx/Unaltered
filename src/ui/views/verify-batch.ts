@@ -2,6 +2,7 @@
 import { awaitAbortable } from '../../core/hash/stream';
 import { hashBlob } from '../../core/hash/hasher';
 import { safeMessage, UnalteredError } from '../../core/errors';
+import { LIMITS } from '../../core/ots/types';
 import { verify } from '../../core/ots/verify';
 import { planEvidencePairs, type PairProblem } from '../../core/reports/batch-pair';
 import { createBatchReportJson, summarizeBatch, type BatchItem } from '../../core/reports/batch-report';
@@ -12,7 +13,7 @@ import { downloadLink, receiptName, revokeOwner, upgradedName } from '../downloa
 import { verifyConfigFromSettings } from '../state';
 import { t } from '../strings';
 import { localNodeInstructions } from './about';
-import { BODY, checkReceiptSize, failedSources, ICON, TITLE } from './verify-result';
+import { BODY, failedSources, ICON, TITLE } from './verify-result';
 
 interface Run {
   kind: 'run';
@@ -243,7 +244,6 @@ export function mountBatch(owner: HTMLElement): BatchView {
         run.current = { index: run.results.length, name: pair.fileName, progress: 0 };
         renderStep(run);
         try {
-          checkReceiptSize(receipt);
           let hashed = run.digests.get(pair.fileName);
           if (!hashed) {
             hashed = await hashBlob(file, {
@@ -258,7 +258,8 @@ export function mountBatch(owner: HTMLElement): BatchView {
             stopIfCancelled();
             run.digests.set(pair.fileName, hashed);
           }
-          const proof = new Uint8Array(await awaitAbortable(receipt.arrayBuffer(), abort.signal));
+          // One byte past the limit is enough for the core to refuse it, with the verdict the CLI records.
+          const proof = new Uint8Array(await awaitAbortable((receipt.size > LIMITS.maxInputBytes ? receipt.slice(0, LIMITS.maxInputBytes + 1) : receipt).arrayBuffer(), abort.signal));
           stopIfCancelled();
           run.current.progress = null;
           renderStep(run);

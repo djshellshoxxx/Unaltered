@@ -63,6 +63,8 @@ export class FElement extends FNode {
 function matches(e: FElement, sel: string): boolean {
   if (sel.startsWith('.')) return e.classList.contains(sel.slice(1));
   if (sel.startsWith('#')) return e.getAttribute('id') === sel.slice(1);
+  const attribute = /^\[([\w-]+)="([^"]*)"\]$/.exec(sel);
+  if (attribute) return e.getAttribute(attribute[1]!) === attribute[2];
   return e.tagName === sel.toUpperCase();
 }
 
