@@ -53,4 +53,20 @@ describe('upgrade session', () => {
     await upgrade(proofs[2]!, { ...base, session: createUpgradeSession() });
     expect(gets).toHaveLength(3 * CAL.length);
   });
+
+  it('does not let a cancelled lookup answer for a later receipt', async () => {
+    const proofs = await batch();
+    const session = createUpgradeSession();
+    const controller = new AbortController();
+    const never = ((_: string, init?: RequestInit) => new Promise((_resolve, reject) => {
+      init?.signal?.addEventListener('abort', () => reject(new DOMException('stopped', 'AbortError')));
+    })) as typeof fetch;
+    const cancelled = upgrade(proofs[0]!, { calendars: CAL, minAccepted: 1, net: { fetchImpl: never }, session, signal: controller.signal });
+    controller.abort();
+    await expect(cancelled).rejects.toMatchObject({ code: 'ABORTED' });
+    const { fetchImpl, gets } = counting(routerFetch(...CAL.map((u) => calendar(host(u), { onTimestamp: anchored }))));
+    const later = await upgrade(proofs[1]!, { calendars: CAL, minAccepted: 1, net: { fetchImpl }, session });
+    expect(later.status).toBe('bitcoin-confirmed');
+    expect(gets).toHaveLength(CAL.length);
+  });
 });
