@@ -7,6 +7,7 @@ import { isAbort } from '../core/errors';
 import { dropZone, el, setChildren } from './dom';
 import { downloadLink, revokeOwner } from './download';
 import { archiveText as t } from './archive-strings';
+import { ignoreRepeat, settleFocus, waitAt } from './run-focus';
 
 const MAX_FILES = 64;
 const MAX_TOTAL_BYTES = 64 * 1024 * 1024;
@@ -65,9 +66,10 @@ export function archivalRecoveryPanel(): { root: HTMLElement; relabel(): void; d
     for (const entry of entries) if (entry.state === 'reading') entry.state = 'waiting';
   };
 
-  const run = el('button', { type: 'button', class: 'button', disabled: true, onclick: () => { void recover(); } }, t('archive.recover'));
+  const run = el('button', { type: 'button', class: 'button', disabled: true, onclick: () => { void recover(); }, onkeydown: ignoreRepeat }, t('archive.recover'));
   const stop = el('button', { type: 'button', class: 'button', disabled: true, onclick: () => {
     stopWork(); clearResult(); render(); show('archive.cancelled');
+    settleFocus(run, status, stop);
   } }, t('archive.cancelScan'));
   const reset = el('button', { type: 'button', class: 'button', hidden: true, onclick: () => { replace([]); primary.querySelector('input')?.focus(); } }, t('archive.startOver'));
   const primary = dropZone({ id: 'archive-scans', multiple: true, accept: ACCEPT, label,
@@ -164,6 +166,9 @@ export function archivalRecoveryPanel(): { root: HTMLElement; relabel(): void; d
     const pending = entries.filter(entry => entry.state === 'waiting' || entry.state === 'unreadable');
     clearResult();
     progress.max = Math.max(1, pending.length); progress.value = 0;
+    // The status line says how the run goes and ends, so a keyboard user waits there.
+    const held = [run, stop, reset].some(button => button === document.activeElement);
+    if (held) waitAt(status);
     render();
     try {
       for (const [index, entry] of pending.entries()) {
@@ -195,7 +200,11 @@ export function archivalRecoveryPanel(): { root: HTMLElement; relabel(): void; d
     } catch (error) {
       if (current()) show(isAbort(error) ? 'archive.cancelled' : 'archive.scanFailed');
     } finally {
-      if (operation === generation) { controller = null; render(); }
+      if (operation === generation) {
+        controller = null; render();
+        // With a receipt, the download follows the status in Tab order; without one, back to Recover.
+        if (held) settleFocus(recovered ? status : run, status, stop);
+      }
     }
   }
 

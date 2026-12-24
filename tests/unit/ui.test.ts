@@ -78,12 +78,12 @@ describe('screen-reader announcement ordering', () => {
 describe('router (FR-11)', () => {
   const h = 'a'.repeat(64);
   it('parses views and fingerprint fragments', () => {
-    expect(parseHash('')).toEqual({ view: 'stamp', h: null });
+    expect(parseHash('')).toEqual({ view: 'stamp', h: null, badLink: false });
     for (const v of VIEWS) expect(parseHash(`#${v}`).view).toBe(v);
-    expect(parseHash(`#h=${h}`)).toEqual({ view: 'verify', h });
-    expect(parseHash(`#verify&h=${h.toUpperCase()}`)).toEqual({ view: 'verify', h });
-    expect(parseHash('#h=xyz')).toEqual({ view: 'stamp', h: null });
-    expect(parseHash('#unknown')).toEqual({ view: 'stamp', h: null });
+    expect(parseHash(`#h=${h}`)).toEqual({ view: 'verify', h, badLink: false });
+    expect(parseHash(`#verify&h=${h.toUpperCase()}`)).toEqual({ view: 'verify', h, badLink: false });
+    expect(parseHash('#h=xyz')).toEqual({ view: 'verify', h: null, badLink: true });
+    expect(parseHash('#unknown')).toEqual({ view: 'stamp', h: null, badLink: false });
   });
 });
 

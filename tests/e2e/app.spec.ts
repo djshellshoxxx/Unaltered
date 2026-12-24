@@ -626,9 +626,9 @@ test.describe('accessibility (WCAG 2.2 AA)', () => {
   test('touch targets are at least 44px at 360px width', async ({ page }) => {
     await page.setViewportSize({ width: 360, height: 740 });
     await page.goto('/index.html#settings');
-    const small = await page.evaluate(() => {
+    const tooSmall = (within: string): Promise<string[]> => page.evaluate((scope) => {
       const bad: string[] = [];
-      for (const n of document.querySelectorAll('a, button, select, input:not(.file-input)')) {
+      for (const n of document.querySelectorAll(`${scope} :is(a, button, select, input:not(.file-input))`)) {
         const input = n as HTMLInputElement;
         // Associated native labels are part of the clickable target, for checkboxes and radios alike.
         const target = n.tagName === 'INPUT' && (input.type === 'checkbox' || input.type === 'radio') ? input.labels?.[0] ?? n : n;
@@ -636,13 +636,21 @@ test.describe('accessibility (WCAG 2.2 AA)', () => {
         if (r.width > 0 && (r.height < 43.5 || r.width < 43.5)) bad.push(`${n.tagName} ${n.textContent?.slice(0, 20)} ${Math.round(r.width)}x${Math.round(r.height)}`);
       }
       return bad;
-    });
-    expect(small).toEqual([]);
+    }, within);
+    expect(await tooSmall('body')).toEqual([]);
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
     const spanishLabel = page.locator('#lang label').filter({ has: page.getByRole('radio', { name: 'Español', exact: true }) });
     const box = await spanishLabel.boundingBox();
     expect(box).not.toBeNull();
     await spanishLabel.click({ position: { x: box!.width - 2, y: box!.height / 2 } });
     await expect(page.locator('html')).toHaveAttribute('lang', 'es');
+
+    // The offline check is a closed panel, so its radio choices have no size until it is opened.
+    await page.locator('#nav-verify').click();
+    await page.locator('.offline-check > summary').click();
+    for (const width of [360, 1280]) {
+      await page.setViewportSize({ width, height: 740 });
+      expect(await tooSmall('.offline-check'), `${width}px`).toEqual([]);
+    }
   });
 });

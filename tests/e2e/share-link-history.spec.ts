@@ -1,4 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
+import { TABLES } from '../../src/ui/strings';
 
 // main.ts routes on every hashchange. Back/Forward to a share link re-reads the same #h=, which is not a new link:
 // it must not replace the file the user chose since, clear its result or abort a running check.
@@ -82,4 +83,15 @@ test('a different share link still replaces the chosen file', async ({ page }) =
   await expect(page.locator('#verify .notice')).toContainText(PREFILLED);
   await expect(page.locator('#verify .notice code.digest')).toContainText(OTHER.slice(0, 4));
   await expect(page.locator('#verify')).not.toContainText('mine.txt');
+});
+
+test('a damaged link opens Verify and says so until a file is chosen', async ({ page }) => {
+  await page.goto(`/index.html#h=${LINK.slice(2)}`);
+  const notice = page.locator('#verify .notice');
+  await expect(notice).toHaveText(TABLES.en['verify.badLink']);
+  await page.setInputFiles('#verify-file', MINE);
+  await expect(notice).toHaveCount(0);
+  await page.locator('#nav-about').click();
+  await page.goBack();
+  await expect(notice).toHaveCount(0);
 });

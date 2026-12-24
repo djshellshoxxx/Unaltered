@@ -9,6 +9,9 @@ import { doc, FElement, installFakeDom } from './ui-fake-dom';
 vi.mock('../../src/core/hash/hasher', () => ({ hashBlob: vi.fn() }));
 vi.mock('../../src/core/reports/evidence-zip', () => ({ createEvidenceZip: vi.fn() }));
 vi.mock('../../src/core/ots/verify', () => ({ verify: vi.fn() }));
+vi.mock('../../src/ui/archival-certificate', () => ({
+  archivalCertificateControls: () => ({ root: document.createElement('div'), dispose() {}, relabel() {} }),
+}));
 
 function deferred<T>(): { promise: Promise<T>; resolve(value: T): void; reject(reason: unknown): void } {
   let resolve!: (value: T) => void;
@@ -75,7 +78,7 @@ describe('evidence exports belong to the selected file and receipt', () => {
     const originalRead = vi.spyOn(original, 'arrayBuffer');
     const receiptRead = vi.spyOn(receipt, 'arrayBuffer');
     button(t('evidence.downloadZip')).dispatch('click');
-    expect(root.querySelector('.verify-result')!.textContent).toBe(t('evidence.limit'));
+    expect(root.querySelector('.export-result')!.textContent).toBe(t('evidence.limit'));
     expect(originalRead).not.toHaveBeenCalled();
     expect(receiptRead).not.toHaveBeenCalled();
     expect(button(t('verify.check')).disabled).toBe(false);
@@ -89,7 +92,7 @@ describe('evidence exports belong to the selected file and receipt', () => {
     for (const language of ['es', 'en'] as const) {
       setLang(language);
       view.relabel();
-      expect(root.querySelector('.verify-result')!.textContent).toBe(t('evidence.limit'));
+      expect(root.querySelector('.export-result')!.textContent).toBe(t('evidence.limit'));
       expect(button(t('verify.check')).disabled).toBe(false);
     }
     expect(originalRead).not.toHaveBeenCalled();
@@ -160,5 +163,42 @@ describe('evidence exports belong to the selected file and receipt', () => {
     await settle();
     expect(click).toHaveBeenCalledOnce();
     expect(button(t('verify.check')).disabled).toBe(false);
+  });
+});
+
+describe('export messages never replace a shown result', () => {
+  const result = (): string => root.querySelector('.verify-result')!.textContent;
+  const note = (): string => root.querySelector('.export-result')!.textContent;
+  async function verified(): Promise<string> {
+    button(t('verify.check')).dispatch('click');
+    await vi.waitFor(() => expect(result()).toContain(t('verify.state.PENDING')));
+    return result();
+  }
+
+  it('keeps the result beside the size limit, and clears the message on the next run', async () => {
+    const shown = await verified();
+    Object.defineProperty(original, 'size', { value: 17 * 1024 * 1024 });
+    button(t('evidence.downloadZip')).dispatch('click');
+    expect(result()).toBe(shown);
+    expect(note()).toBe(t('evidence.limit'));
+    await verified();
+    expect(note()).toBe('');
+  });
+
+  it('keeps the result beside an export error', async () => {
+    const shown = await verified();
+    vi.mocked(createEvidenceZip).mockRejectedValueOnce(new Error('boom'));
+    button(t('evidence.downloadZip')).dispatch('click');
+    await vi.waitFor(() => expect(note()).not.toBe(''));
+    expect(result()).toBe(shown);
+  });
+
+  it('keeps the result when an export is cancelled', async () => {
+    const shown = await verified();
+    vi.mocked(createEvidenceZip).mockReturnValue(new Promise(() => {}));
+    button(t('evidence.downloadZip')).dispatch('click');
+    button(t('common.cancel')).dispatch('click');
+    expect(result()).toBe(shown);
+    expect(button(t('evidence.downloadZip')).disabled).toBe(false);
   });
 });

@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { expect, test } from '@playwright/test';
 
-test('keyboard cancellation restores upgrade action focus and discards a late calendar reply', async ({ page, context }) => {
+test('keyboard cancellation returns to the upgrade button and discards a late calendar reply', async ({ page, context }) => {
   const receipt = readFileSync('tests/fixtures/ots/pending.ots');
   let release!: () => void;
   const held = new Promise<void>((resolve) => { release = resolve; });
@@ -18,9 +18,12 @@ test('keyboard cancellation restores upgrade action focus and discards a late ca
     await page.setInputFiles('#upgrade-receipt', { name: 'pending.ots', mimeType: 'application/octet-stream', buffer: receipt });
     await page.locator('#upgrade-run').focus();
     await page.keyboard.press('Enter');
-    await expect(page.locator('#upgrade-cancel')).toBeFocused();
+    // Focus waits at the result, one Shift+Tab after Cancel.
+    await expect(page.locator('.upgrade-result')).toBeFocused();
     await expect.poll(() => requests.length).toBeGreaterThan(0);
     await expect(page.locator('#upgrade-run')).toBeDisabled();
+    await page.keyboard.press('Shift+Tab');
+    await expect(page.locator('#upgrade-cancel')).toBeFocused();
     await page.keyboard.press('Enter');
     await expect(page.locator('#upgrade-run')).toBeFocused();
     await expect(page.locator('#upgrade-run')).toBeEnabled();

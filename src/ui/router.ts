@@ -4,7 +4,8 @@ export type View = (typeof VIEWS)[number];
 
 const HEX64 = /^[0-9a-f]{64}$/i;
 
-export function parseHash(hash: string): { view: View; h: string | null } {
+/** `badLink`: the link carries a fingerprint part, but no single valid fingerprint results from it. */
+export function parseHash(hash: string): { view: View; h: string | null; badLink: boolean } {
   const parts = hash.replace(/^#/, '').split(/[&?]/).filter(Boolean);
   let h: string | null = null;
   let conflict = false;
@@ -19,6 +20,7 @@ export function parseHash(hash: string): { view: View; h: string | null } {
     }
   }
   if (conflict) h = null;
-  return { view: view ?? (h ? 'verify' : 'stamp'), h };
+  const badLink = h === null && parts.some((p) => p.startsWith('h='));
+  return { view: view ?? (h || badLink ? 'verify' : 'stamp'), h, badLink };
 }
 

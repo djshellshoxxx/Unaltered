@@ -168,3 +168,17 @@ describe('batch results', () => {
     expect(button('.batch-results', t('verify.tryAgain'))).toBeTruthy();
   });
 });
+
+describe('batch results mark calendars this app never contacts', () => {
+  it('marks them and replaces the Upgrade later advice', async () => {
+    const other = 'https://calendar.example.org';
+    vi.mocked(verify).mockResolvedValue({ state: 'PENDING', detail: 'pending', pendingCalendars: [other] });
+    select('batch-files', ['one.txt']);
+    select('batch-receipts', ['one.txt.ots']);
+    click('.batch-verify', t('batch.run'));
+    await finished();
+    expect(items()[0]!.textContent).toContain(t('verify.d.unknownCalendar', { url: other }));
+    expect(items()[0]!.textContent).toContain(t('verify.body.PENDING.unknown'));
+    expect(items()[0]!.textContent).not.toContain(t('verify.body.PENDING'));
+  });
+});

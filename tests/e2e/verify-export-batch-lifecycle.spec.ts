@@ -169,7 +169,7 @@ test.describe('evidence export lifecycle in the browser', () => {
     await page.setInputFiles('#verify-file', original);
     await page.setInputFiles('#verify-receipt', file('large.bin.ots', PENDING));
     await page.getByRole('button', { name: TABLES.en['evidence.downloadZip'], exact: true }).click();
-    const error = page.locator('.verify-result [role=alert]');
+    const error = page.locator('.export-result [role=alert]');
     await expect(error).toHaveText(TABLES.en['evidence.limit']);
     await switchLanguage(page, 'es');
     await expect(error).toHaveText(TABLES.es['evidence.limit']);
