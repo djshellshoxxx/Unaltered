@@ -46,7 +46,7 @@ independent human audit.
 A search for remaining gaps followed, each checked by a second agent before it was fixed:
 
 - **Unsaved receipts:** Remove, the cleaning checkbox, reload and closing the page ask first, and only while a receipt has
-  not been downloaded.
+  not been downloaded. Browsers on iPhone and iPad do not support the question on leaving the page.
 - **Files that could not be stamped:** a file over the 256 MiB cleaning limit, or FLAC, AAC and Layer II audio behind an ID3
   tag, was called damaged. It is now unsupported and can be stamped as it is after the acknowledgement.
 - **Checking with your own node:** the shown and printed command used an option that the reference client refuses.

@@ -8,7 +8,7 @@ A share link is `…/index.html#h=<64 hex>`; it opens Verify with the fingerprin
 2. Per file: type detected by magic bytes. JPEG/PNG: "Remove hidden data" is **on**; the cleaned copy must be downloaded before **Create receipt** enables; a photo stored rotated needs an explicit acknowledgement. Everything else (and cleaning turned off): "This file type may contain hidden data we cannot remove" plus a required acknowledgement. PDFs get a specific warning. Damaged images are refused.
 3. The fingerprint (of the cleaned copy where one exists) is shown in groups of eight with Copy.
 4. **Create receipt** (or "Create N receipts"): one request per calendar. Result: calendar list with ✔/✖, the pending notice, the "keep this receipt" notice, the receipt download, share link, and (opt-in) a label field.
-5. A receipt that has not been downloaded cannot be recovered, so removing it, changing its cleaning choice, or leaving the page asks first. Once it is saved, nothing asks.
+5. A receipt that has not been downloaded cannot be recovered, so removing it, changing its cleaning choice, or leaving the page asks first (browsers on iPhone and iPad do not ask when the page is left). Once it is saved, nothing asks.
 
 ## Verify
 Inputs: the file (or a fingerprint from a link) and the `.ots` receipt. Output is one of six states, each with icon + text + colour (never colour alone):

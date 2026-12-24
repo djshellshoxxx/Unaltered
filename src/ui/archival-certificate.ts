@@ -101,7 +101,8 @@ export function archivalCertificateControls(readReceipt: () => Promise<Uint8Arra
         buildId: document.getElementById('build-hash')?.textContent?.trim() || 'unknown',
       });
       const heading = el('h2', { tabindex: -1 }, t('archive.previewTitle'));
-      const previewRoot = el('section', { class: 'archival-preview', 'aria-label': t('archive.previewTitle') });
+      // Focusable, so that a click on its text counts as being here when a run behind it ends.
+      const previewRoot = el('section', { class: 'archival-preview', tabindex: -1, 'aria-label': t('archive.previewTitle') });
       const toolbar = el('div', { class: 'archival-toolbar' });
       const close = (restoreFocus = true): void => {
         revokeOwner(previewRoot);

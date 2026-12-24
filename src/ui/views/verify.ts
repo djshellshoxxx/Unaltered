@@ -288,11 +288,12 @@ export function mountVerify(root: HTMLElement): VerifyView {
   return {
     setPrefill(hex, bad = false) {
       const next = hex && HEX64.test(hex) ? hex : null;
-      if (next !== prefill) resetVerification();
+      // A damaged link is new input too: an earlier result beside its notice would read as the answer for the link.
+      if (next !== prefill || bad) resetVerification();
       prefill = next;
       badLink = bad;
       // A link and a chosen file are alternatives: Check uses the file when there is one, so showing both would mislead.
-      if (next) file = null;
+      if (next || bad) file = null;
       renderInputs();
       renderActions();
     },

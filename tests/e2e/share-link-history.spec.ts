@@ -95,3 +95,19 @@ test('a damaged link opens Verify and says so until a file is chosen', async ({ 
   await page.goBack();
   await expect(notice).toHaveCount(0);
 });
+
+test('a damaged link clears the file and result of an earlier check', async ({ page }) => {
+  await page.goto('/index.html#verify');
+  await page.setInputFiles('#verify-file', MINE);
+  await page.setInputFiles('#verify-receipt', junk('receipt.ots'));
+  const check = page.getByRole('button', { name: 'Check', exact: true });
+  await check.click();
+  await expect(page.locator('.result-INVALID_PROOF')).toBeVisible();
+  await page.locator('#nav-about').click();
+  await page.goto(`/index.html#h=${LINK.slice(2)}`);
+  await expect(page.locator('#verify .notice')).toHaveText(TABLES.en['verify.badLink']);
+  // Beside the notice, an old result would read as the answer for the link.
+  await expect(page.locator('.result-INVALID_PROOF')).toHaveCount(0);
+  await expect(page.locator('#verify')).not.toContainText('mine.txt');
+  await expect(check).toBeDisabled();
+});

@@ -1,9 +1,9 @@
 import { expect, test, type Page } from '@playwright/test';
 import { cspViolations, installNetwork, watchViolations } from './helpers';
 
-async function addNote(page: Page): Promise<void> {
-  await page.setInputFiles('#stamp-file', { name: 'a.txt', mimeType: 'text/plain', buffer: Buffer.from('note') });
-  await page.getByLabel(/I understand and want to continue/).check();
+async function addNote(page: Page, name = 'a.txt'): Promise<void> {
+  await page.setInputFiles('#stamp-file', { name, mimeType: 'text/plain', buffer: Buffer.from(`note ${name}`) });
+  await page.locator('.item', { hasText: name }).getByLabel(/I understand and want to continue/).check();
 }
 
 test('an unsaved receipt is asked about before Remove, reload and Settings changes keep it', async ({ page, context }) => {
@@ -132,3 +132,45 @@ test('keyboard focus moves to the Advanced heading after Restore defaults', asyn
   await page.keyboard.press('Enter');
   await expect(page.getByRole('heading', { name: 'Advanced' })).toBeFocused();
 });
+
+test('a click on Restore defaults does not make the page jump', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 664 });
+  await page.goto('/index.html#settings');
+  await page.locator('#settings .advanced input[type=checkbox]').first().uncheck();
+  const restore = page.getByRole('button', { name: 'Restore defaults' });
+  await restore.evaluate((button) => {
+    button.scrollIntoView({ block: 'end' });
+    addEventListener('click', () => { document.documentElement.dataset.at = String(Math.round(scrollY)); }, { capture: true, once: true });
+  });
+  await restore.click();
+  await expect(page.getByRole('heading', { name: 'Advanced' })).toBeFocused();
+  const before = Number(await page.locator('html').getAttribute('data-at'));
+  expect(before).toBeGreaterThan(0);
+  expect(await page.evaluate(() => Math.round(scrollY))).toBe(before);
+});
+
+for (const place of ['.archival-preview', '#site-guide', 'footer']) {
+  test(`a user who clicked text in ${place} during a run is left there`, async ({ page, context }) => {
+    await installNetwork(context);
+    await page.goto('/index.html#stamp');
+    await addNote(page);
+    await page.getByRole('button', { name: 'Create receipt' }).click();
+    await expect(page.getByRole('link', { name: 'Download receipt (a.txt.ots)' })).toBeVisible();
+    await addNote(page, 'b.txt');
+    let release!: () => void;
+    const held = new Promise<void>((resolve) => { release = resolve; });
+    await context.route('https://*/digest', async (route) => { await held; await route.fallback(); });
+    const create = page.getByRole('button', { name: 'Create receipt' });
+    await expect(create).toBeEnabled();
+    await create.focus();
+    await page.keyboard.press('Enter');
+    await expect(page.locator('#stamp .stamp-result')).toBeFocused();
+    if (place === '.archival-preview') await page.getByRole('button', { name: 'Preview QR certificate' }).first().click();
+    const area = page.locator(place);
+    await area.locator('p:visible, h3:visible, li:visible').last().click({ position: { x: 1, y: 1 } });
+    release();
+    await expect(page.getByRole('link', { name: 'Download receipt (b.txt.ots)' })).toBeVisible();
+    await expect(area).toBeFocused();
+    await expect(area).toHaveCSS('outline-style', 'none');
+  });
+}

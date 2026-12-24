@@ -76,11 +76,11 @@ export function mountSettings(root: HTMLElement, onLangChange: () => void): void
       checkboxes(DEFAULT_EXPLORERS, settings.explorers, t('settings.explorers'), 'explorers-help'),
       el('p', { class: 'muted' }, t('settings.explorerNote')),
       ...problems.map((p) => el('p', { class: 'error', role: 'alert' }, p)),
-      el('button', { type: 'button', class: 'button', disabled: isDefault(), onclick: () => {
+      el('button', { type: 'button', class: 'button', disabled: isDefault(), onclick: (e: Event) => {
         restoreDefaults();
         renderAdvanced();
-        // The button is now disabled and would drop focus to the page.
-        advanced.querySelector<HTMLElement>('h3')?.focus();
+        // The button is now disabled and would drop focus to the page. Someone who clicked must not see the page jump.
+        advanced.querySelector<HTMLElement>('h3')?.focus({ preventScroll: (e as MouseEvent).detail > 0 });
       } }, t('settings.restore')),
     );
   }

@@ -14,7 +14,7 @@ nav a { display: inline-flex; align-items: center; min-height: 44px; padding: 0 
 nav a[aria-current='page'] { border-color: var(--primary); font-weight: 600; }
 nav a:hover { background: var(--card); }
 main { padding-top: 1.25rem; padding-bottom: 2rem; }
-main:focus { outline: none; }
+main:focus, .archival-preview:focus, .site-intro:focus, .site-guide:focus, footer:focus { outline: none; }
 h2 { font-size: 1.5rem; line-height: 1.25; margin: 0.5rem 0 0.75rem; }
 h3 { font-size: 1.15rem; margin: 1.5rem 0 0.5rem; }
 .lead { font-size: 1.1rem; }
