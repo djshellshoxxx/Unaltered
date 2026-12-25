@@ -206,9 +206,12 @@ describe('handing a large cleaned file to the page', () => {
       }
     });
     const input = new NativeBlob([large as BlobPart]);
-    const tasks = setInterval(() => events.push('task'), 0);
-    const out = await stripMetadata(input).finally(() => clearInterval(tasks));
-    expect(events.filter((e) => e !== 'task')).toEqual(['copy piece', 'copy piece', 'copy piece', 'join']);
+    // Another task that is always waiting, as a click or a paint would be. It must get its turn before each next piece.
+    const { port1, port2 } = new MessageChannel();
+    port1.onmessage = () => { if (events.at(-1) !== 'task') events.push('task'); port2.postMessage(null); };
+    port2.postMessage(null);
+    const out = await stripMetadata(input).finally(() => port1.close());
+    expect(events.slice(events.indexOf('copy piece'))).toEqual(['copy piece', 'task', 'copy piece', 'task', 'copy piece', 'join']);
     const expected = cleanBytes('png', large);
     if (out.kind !== 'cleaned' || expected.kind !== 'cleaned') throw new Error('not cleaned');
     expect(out.output.type).toBe('image/png');
