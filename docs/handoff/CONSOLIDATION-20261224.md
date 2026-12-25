@@ -10,9 +10,10 @@ independent human audit.
 | Pull request | Disposition |
 |---|---|
 | [#113](https://github.com/djshellshoxxx/Unaltered/pull/113) | This round: Dependabot updates, one CRC-32, one stored-ZIP writer, one upgrade session, and everything below |
-| [#106](https://github.com/djshellshoxxx/Unaltered/pull/106) to [#112](https://github.com/djshellshoxxx/Unaltered/pull/112) | Consolidated in [#113](https://github.com/djshellshoxxx/Unaltered/pull/113); close once it is on main |
-| [#58](https://github.com/djshellshoxxx/Unaltered/pull/58), [#63](https://github.com/djshellshoxxx/Unaltered/pull/63), [#64](https://github.com/djshellshoxxx/Unaltered/pull/64) | Superseded by the current landing page, metadata and help texts |
-| [#99](https://github.com/djshellshoxxx/Unaltered/pull/99) | Its two lines are already on main |
+| [#106](https://github.com/djshellshoxxx/Unaltered/pull/106) to [#112](https://github.com/djshellshoxxx/Unaltered/pull/112) | Consolidated in [#113](https://github.com/djshellshoxxx/Unaltered/pull/113) and closed |
+| [#58](https://github.com/djshellshoxxx/Unaltered/pull/58), [#64](https://github.com/djshellshoxxx/Unaltered/pull/64) | Closed: superseded by the current landing page and help texts |
+| [#63](https://github.com/djshellshoxxx/Unaltered/pull/63) | Closed on the owner's decision (2026-12-25). Its search and sharing metadata is on main in a later wording; its teal and orange theme and its brand line were not taken over |
+| [#99](https://github.com/djshellshoxxx/Unaltered/pull/99) | Closed: its two lines are already on main |
 | [#41](https://github.com/djshellshoxxx/Unaltered/pull/41), [#42](https://github.com/djshellshoxxx/Unaltered/pull/42) | **Owner decision.** They extend paid automation; #42 would also let its agents edit hashing and receipt code, which the scope guard on main forbids |
 | [#97](https://github.com/djshellshoxxx/Unaltered/pull/97) | **Owner decision.** Major update of an action used only by the paid workflow, so no CI run exercises it |
 
