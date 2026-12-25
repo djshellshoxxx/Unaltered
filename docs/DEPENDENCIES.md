@@ -110,7 +110,7 @@ This refresh inspects local manifests, lockfile, imports and controls; it perfor
 
 | Component | Role | Status | Evidence (verified from README / reports) | Caveats |
 |---|---|---|---|---|
-| **`@noble/hashes`** (sha2 only) | Streaming SHA-256 for large files | **Approved (candidate pin at M1)** | README: 0 dependencies; independently audited by Cure53 at v1.0.0, Jan 2022; audit scope "everything besides blake3, sha3-addons, sha1 and argon2", so SHA-256 is covered; signed commits; releases via token-less CI and Trusted Publishing; `sha256.create().update(a).update(b).digest()` supports partial updates | Audit is of v1.0.0; later versions are covered only by the project's own review and "AI-assisted self-audits" since Apr 2026 (README wording), which are **not** independent audits. Pin an exact version, diff against audited v1.0.0 behaviour, import only `sha2` subpath to keep bundle minimal |
+| **`@noble/hashes`** (sha2 only) | Streaming SHA-256 for large files | **Approved (candidate pin at M1)** | README: 0 dependencies; independently audited by Cure53 at v1.0.0, Jan 2022; audit scope "everything besides blake3, sha3-addons, sha1 and argon2", so SHA-256 is covered; signed commits; releases via token-less CI and Trusted Publishing; `sha256.create().update(a).update(b).digest()` supports partial updates | Audit is of v1.0.0; later versions are covered only by the project's own review and "AI-assisted self-audits" since Apr 2026 (README wording), which are **not** independent audits. Pin an exact version, diff against audited v1.0.0 behaviour, import only `sha2` subpath to keep bundle minimal. `hash/file-sha256.ts` relies on internals of its `_SHA256` class: run `tests/unit/hash-file-sha256.test.ts` on every update |
 | **WebCrypto `crypto.subtle.digest`** | Cross-check SHA-256 (files ≤ 64 MiB); `crypto.getRandomValues` for nonce | **Approved** (browser built-in) | Native to every supported browser | `digest` is one-shot (not streaming), hence noble for big files |
 
 ## 2. OpenTimestamps components (decision pending, ADR-003)
@@ -184,6 +184,14 @@ Pin exact versions at M0-1 via `npm install --save-exact --save-dev <pkg>`; revi
 | 2026-11-19 | zxing-cpp, pillow | 3.1.1, 13.0.0: existing version and SHA-256 pins in `tests/archival/requirements.txt` | consolidation review | The previously committed decoder requirements are now installed by QR qualification. A Python 3.12 Linux installation verified the pinned wheel hashes and the decoder probe reported zxing-cpp 3.1.1. | Test-only, never shipped. CI uses `--require-hashes --only-binary :all: --no-deps`, probes the decoder and PDF rasterizer before running, and retains the independent-decoder reports. This is installation and integration verification, not an audit of the third-party wheels. |
 | 2026-11-19 | eslint, vitest | 10.14.0, 5.1.0 | consolidation review | Dependabot PRs #93 and #94; package and lockfile changes retained by merge. Both individual heads had successful native and browser CI before integration. | Development dependencies only. Combined-head verification is recorded in the November 19 handoff; source-branch CI alone does not qualify the combined tree. |
 
+## Dependabot consolidation — 2026-12-24
+
+| Date | Package | Version | Reviewer | Diff reviewed against | Notes |
+|---|---|---|---|---|---|
+| 2026-12-24 | @axe-core/playwright, @types/node, fast-check, typescript-eslint, vitest (dev-only direct pins) | 4.14.1, 26.6.11, 4.11.0, 8.74.0, 5.1.2 | consolidation session, then a separate AI-assisted review | Lockfile entries of Dependabot PRs #106 to #110, combined without a fresh resolve. `vitest` also moves its `vite`, `rolldown` 1.3.4 and `@oxc-project/types` 0.160.0 chain | Dev only, not shipped. `npm audit signatures`: 141 packages verified, 59 with attestations. `libc` fields were checked against npm metadata. No code review of the packages is claimed |
+| 2026-12-24 | cross-spawn, minimatch (transitive, dev-only) | 7.1.2, 11.0.13 | same | npm registry metadata; both were more than 7 days old | Clears one critical and one low `npm audit` finding. Full audit after the change: 0. Runtime audit: 0 before and after |
+| 2026-12-24 | actions/setup-node; openai/codex-action | v7.2.0 `8fccf151…c5ce`; `7c536bb5…7114` | same | The commit and version stated in Dependabot PRs #111 and #112 | CI only. The upstream tags could not be resolved from this session, so the pins rest on Dependabot's statement. The codex action is used only by the paid automation workflow |
+
 ## Fuzz-runner Git prerequisite — 2026-11-05
 
 The development fuzz runner invokes Git by an absolute system path: `/usr/bin/git` or
@@ -207,7 +215,8 @@ No third-party source code was copied and no dependency changed.
 ## Distributed license notices — 2026-11-05
 
 The build now places the complete first-party `LICENSE` and the installed `@noble/hashes`
-MIT notice in explicit comments in every page, worker and CLI bundle. The source package's
+MIT notice in explicit comments in the page script, the hash worker and the CLI bundle (since 2026-12-24
+other inlined workers rely on the notices of the page script that carries them). The source package's
 comments had previously been removed by bundling without retaining its full notice in
 the distributed assets. Loose JavaScript, standalone HTML, the embedded worker, the CLI,
 all portable archives and the Pages site now carry both notices without a sidecar file.
@@ -226,8 +235,8 @@ audit or an audited-version comparison.
 ## Archival QR completion — 2026-11-08
 
 - Decision record: [ADR-013](DECISIONS.md#adr-013-local-binary-qr-transport-for-standard-receipts) records the encoder/decoder choice, maintenance and audit limits, and the versioned transport. The integration review establishes no independent security audit of either QR library; pinning and round-trip tests are qualification evidence, not an audit claim.
-- Runtime QR decoder: `jsqr` **1.4.0**, Apache-2.0, exact version and npm SHA-512 integrity pinned in `package-lock.json`. Official source: https://github.com/cozmo/jsQR . The downloaded package's integrity was checked against npm's version-specific `dist.integrity` before local testing. It has no runtime package dependencies. The application uses `binaryData`, not its Unicode `data` string, and runs image decoding in a locally bundled, cancellable worker; no CDN fetch occurs.
+- Runtime QR decoder: `jsqr` **1.4.0**, Apache-2.0, exact version and npm SHA-512 integrity pinned in `package-lock.json`. Official source: https://github.com/cozmo/jsQR . The downloaded package's integrity was checked against npm's version-specific `dist.integrity` before local testing. It has no runtime package dependencies. The application uses `binaryData`, not its Unicode `data` string, and runs image decoding in a locally bundled, cancellable worker; no CDN fetch occurs. The browser build leaves out the package's Shift JIS table, which only produces that unused string (`scripts/lib/qr-decoder.mjs`, about 35 KiB gzip); the build stops if the package differs from what that step expects, a unit test compares the decoded bytes with the unchanged package, and the shipped notice names the change (Apache-2.0 section 4b).
 - QR encoder: Project Nayuki's MIT TypeScript implementation carried from the reviewed archival branch at Unaltered commit `cb703a4703dc49ec20c65f19f90bbcc6e68b27cf`, `src/vendor/qrcodegen.ts`. Original source: https://github.com/nayuki/QR-Code-generator . The inherited adaptation exports the namespace and isolates legacy vendor typing/linting. The integration does not rewrite QR error correction or placement.
-- Complete decoder, encoder and existing hash-library license notices are embedded in the distributed browser/worker/offline/CLI copies by `scripts/build.mjs`; regression tests check the emitted bytes. The notice text is not stripped from distribution by minification.
+- Complete decoder, encoder and existing hash-library license notices are embedded in the distributed browser, hash worker, offline and CLI copies by `scripts/build.mjs`; regression tests check the emitted bytes. The notice text is not stripped from distribution by minification.
 - Favicon: the owner's existing monochrome Unaltered U/checkmark artwork, converted to a metadata-free 64×64 PNG on the CDL dark background. A base64 source asset allows deterministic binary emission without adding a remote origin. No font files are embedded or redistributed.
 - Qualification-only external tool: Poppler's `pdfinfo`/`pdftoppm` from the Ubuntu runner package repository rasterize browser PDFs for tests. Poppler is not shipped to users or used by the application. Physical printing and camera capture require separate hardware testing; simulated scans do not establish universal scan reliability.

@@ -44,7 +44,7 @@ describe('batch verification presentation ownership', () => {
     vi.spyOn(receipt, 'arrayBuffer').mockReturnValue(new Promise((resolve) => { finish = resolve; }));
     button(t('batch.run')).dispatch('click');
     await vi.waitFor(() => expect(receipt.arrayBuffer).toHaveBeenCalledOnce());
-    expect(output()).toBe(t('batch.working'));
+    expect(output()).toContain(t('batch.working'));
     button(t('common.cancel')).dispatch('click');
     expect(output()).not.toContain(t('batch.working'));
     expect(output()).toMatch(/cancelled/i);
@@ -66,7 +66,7 @@ describe('batch verification presentation ownership', () => {
     await vi.waitFor(() => expect(receipt.arrayBuffer).toHaveBeenCalledOnce());
     setLang('es');
     view.relabel();
-    expect(output()).toBe(t('batch.working'));
+    expect(output()).toContain(t('batch.working'));
     expect(hashBlob).toHaveBeenCalledOnce();
     expect(receipt.arrayBuffer).toHaveBeenCalledOnce();
     button(t('common.cancel')).dispatch('click');
@@ -82,7 +82,8 @@ describe('batch verification presentation ownership', () => {
     setLang('es');
     view.relabel();
     expect(output()).toContain(t('batch.block', { height: 42 }));
-    expect(output()).toContain('VERIFIED');
+    expect(output()).toContain(t('verify.state.VERIFIED'));
+    expect(output()).not.toContain('VERIFIED');
     expect(output()).toContain('note.txt');
     expect(verify).toHaveBeenCalledOnce();
   });
@@ -90,10 +91,13 @@ describe('batch verification presentation ownership', () => {
   it('relabels pairing errors and clears them on a new selection', () => {
     select('batch-receipts', [new File(['proof'], 'other.txt.ots')]);
     button(t('batch.run')).dispatch('click');
-    expect(output()).toBe(t('batch.pairError'));
+    expect(output()).toContain(t('batch.pairError'));
+    expect(output()).toContain(t('batch.problem.missing', { name: 'note.txt' }));
+    expect(output()).toContain(t('batch.problem.unused', { name: 'other.txt.ots' }));
     setLang('es');
     view.relabel();
-    expect(output()).toBe(t('batch.pairError'));
+    expect(output()).toContain(t('batch.pairError'));
+    expect(output()).toContain(t('batch.problem.missing', { name: 'note.txt' }));
     select('batch-receipts', [receipt]);
     expect(output()).toBe('');
   });

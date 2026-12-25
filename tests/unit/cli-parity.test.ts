@@ -45,11 +45,11 @@ afterEach(() => {
 });
 
 /** Two agreeing explorers serving a header whose Merkle root is the given commitment. */
-function stubExplorers(commitment: Uint8Array, height = 42): { hashHex: string } {
+function stubExplorers(commitment: Uint8Array, height = 42): { hashHex: string; headerHex: string } {
   const header = makeHeader(commitment, 1_700_000_000);
-  vi.stubGlobal('fetch', routerFetch(explorer('mempool.space', { [height]: header.raw }),
-    explorer('blockstream.info', { [height]: header.raw })));
-  return { hashHex: header.hashHex };
+  vi.stubGlobal('fetch', vi.fn(routerFetch(explorer('mempool.space', { [height]: header.raw }),
+    explorer('blockstream.info', { [height]: header.raw }))));
+  return { hashHex: header.hashHex, headerHex: hexOf(header.raw) };
 }
 
 describe('cli inspect', () => {
@@ -133,12 +133,12 @@ describe('cli verify --json', () => {
     const file = join(d, 'a.txt');
     writeFileSync(file, 'abc');
     writeFileSync(join(d, 'r.ots'), bitcoinProof('abc'));
-    const { hashHex } = stubExplorers(sha('abc'));
+    const { hashHex, headerHex } = stubExplorers(sha('abc'));
     const { o, io } = capture();
     expect(await run(['verify', '--json', file, join(d, 'r.ots')], io)).toBe(0);
     const report = JSON.parse(o.out);
     expect(report.status).toBe('VERIFIED');
-    expect(report.bitcoin).toEqual({ height: 42, blockHash: hashHex, blockTimeUtc: '2023-11-14T22:13:20Z',
+    expect(report.bitcoin).toEqual({ height: 42, blockHash: hashHex, headerHex, blockTimeUtc: '2023-11-14T22:13:20Z',
       sourcesAgreeing: expect.arrayContaining(['mempool.space', 'blockstream.info']) });
   });
 
@@ -167,6 +167,59 @@ describe('cli verify --json', () => {
   });
 });
 
+describe('cli default receipt', () => {
+  it('batch also checks the upgraded receipt beside a pending one, and says which receipt it used', async () => {
+    const d = tmp();
+    const file = join(d, 'a.txt');
+    writeFileSync(file, 'abc');
+    writeFileSync(`${file}.ots`, pendingProof('abc'));
+    writeFileSync(`${file}.upgraded.ots`, bitcoinProof('abc'));
+    stubExplorers(sha('abc'));
+    const text = capture();
+    expect(await run(['batch', file], text.io)).toBe(0);
+    expect(text.o.err).toBe('');
+    expect(text.o.out).toContain(`${file}: VERIFIED\n  receipt: ${file}.upgraded.ots\n`);
+    const json = capture();
+    expect(await run(['batch', '--json', file], json.io)).toBe(0);
+    expect((JSON.parse(json.o.out) as { items: unknown[] }).items[0]).toMatchObject({ receipt: `${file}.upgraded.ots`, status: 'VERIFIED' });
+
+    // An unrelated or still pending one changes nothing, but is not passed over in silence.
+    for (const other of [bitcoinProof('other'), pendingProof('abc')]) {
+      writeFileSync(`${file}.upgraded.ots`, other);
+      const { o, io } = capture();
+      expect(await run(['batch', '--json', file], io)).toBe(2);
+      expect((JSON.parse(o.out) as { items: unknown[] }).items[0]).toMatchObject({ receipt: `${file}.ots`, status: 'PENDING' });
+      expect(o.err).toBe(`note: ${file}.upgraded.ots also exists, but is unreadable, pending too or for another file\n`);
+    }
+    // A damaged one, or a claim the explorers contradict, is never hidden behind "pending".
+    stubExplorers(sha('something else'));
+    for (const bad of [Uint8Array.of(1, 2, 3), bitcoinProof('abc')]) {
+      writeFileSync(`${file}.upgraded.ots`, bad);
+      const { o, io } = capture();
+      expect(await run(['batch', '--json', file], io)).toBe(8);
+      expect((JSON.parse(o.out) as { items: unknown[] }).items[0]).toMatchObject({ receipt: `${file}.upgraded.ots`, status: 'INVALID_PROOF' });
+    }
+  });
+
+  it('uses the upgraded receipt when it is the only one, and only mentions it beside a plain one', async () => {
+    const d = tmp();
+    const file = join(d, 'a.txt');
+    writeFileSync(file, 'abc');
+    writeFileSync(`${file}.upgraded.ots`, bitcoinProof('abc'));
+    stubExplorers(sha('abc'));
+    for (const command of ['verify', 'batch']) {
+      const { o, io } = capture();
+      expect(await run([command, file], io), command).toBe(0);
+      expect(o.err).toBe('');
+    }
+    writeFileSync(`${file}.ots`, pendingProof('abc'));
+    const { o, io } = capture();
+    expect(await run(['verify', '--json', file], io)).toBe(2);
+    expect(() => JSON.parse(o.out) as unknown).not.toThrow();
+    expect(o.err).toBe(`note: ${file}.upgraded.ots also exists and was not checked; name it to check it\n`);
+  });
+});
+
 describe('cli batch', () => {
   it('verifies each file against <file>.ots independently and reports every result', async () => {
     const d = tmp();
@@ -186,6 +239,27 @@ describe('cli batch', () => {
     expect(o.out).toContain('summary: 1 verified, 1 pending, 0 not verified');
   });
 
+  it('states the trust level of a verified result once, and marks a calendar it does not contact (FR-8, SPEC 6)', async () => {
+    const d = tmp();
+    const [a, b, c] = ['a', 'b', 'c'].map((n) => join(d, n)) as [string, string, string];
+    for (const f of [a, b, c]) writeFileSync(f, 'abc');
+    for (const f of [a, b]) writeFileSync(`${f}.ots`, bitcoinProof('abc'));
+    const digest = sha('abc');
+    writeFileSync(`${c}.ots`, serializeProof({ digest, root: { msg: digest, attestations: [{ kind: 'pending', uri: 'https://calendar.example.org' }], children: [] } }));
+    stubExplorers(digest);
+    for (const args of [['verify', a], ['batch', a, b, c]]) {
+      const { o, io } = capture();
+      await run(args, io);
+      expect(o.out.match(/trust level: L1, explorer check/g), args[0]).toHaveLength(1);
+    }
+    for (const args of [['verify', c], ['inspect', `${c}.ots`], ['batch', c]]) {
+      const { o, io } = capture();
+      await run(args, io);
+      expect(o.out, args[0]).toContain('https://calendar.example.org (unknown calendar, never contacted by this app)');
+      expect(o.out, args[0]).not.toContain('trust level');
+    }
+  });
+
   it('exits 0 only when every item is verified', async () => {
     const d = tmp();
     const a = join(d, 'a.txt');
@@ -198,6 +272,8 @@ describe('cli batch', () => {
     const { o, io } = capture();
     expect(await run(['batch', a, b], io)).toBe(0);
     expect(o.out).toContain('summary: 2 verified, 0 pending, 0 not verified');
+    // Both receipts name the same block, so each explorer is asked once: block hash, then header.
+    expect(vi.mocked(fetch)).toHaveBeenCalledTimes(4);
   });
 
   it('exits 8 when any item fails, without hiding the other results or leaking lower-layer messages', async () => {

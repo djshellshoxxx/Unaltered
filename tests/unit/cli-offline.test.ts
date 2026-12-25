@@ -6,6 +6,8 @@ import { expect, it, vi } from 'vitest';
 import { run } from '../../src/cli/run';
 import { serializeProof } from '../../src/core/ots/codec';
 import { toHex } from '../../src/core/bytes';
+import { blockTimeUtc, parseHeader } from '../../src/core/ots/bitcoin';
+import { createVerificationReportJson } from '../../src/core/reports/verification';
 import { makeHeader } from '../helpers/chain';
 
 it('verifies offline using bounded header evidence and reports only supplied-header trust', async () => {
@@ -60,5 +62,45 @@ it('verifies offline using bounded header evidence and reports only supplied-hea
     expect(await run(['verify-offline', file, ots, '--help', h.hashHex, hdr], io)).toBe(1);
     expect(out).toBe('');
     expect(fetch).not.toHaveBeenCalled();
+  } finally { fetch.mockRestore(); await rm(dir, { recursive: true, force: true }); }
+});
+
+it('repeats a saved VERIFIED report offline, and refuses a report that cannot serve as evidence', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'unaltered-offline-report-'));
+  const fetch = vi.spyOn(globalThis, 'fetch').mockRejectedValue(new Error('unexpected network'));
+  try {
+    const file = join(dir, 'file.txt'); const ots = `${file}.ots`; const saved = join(dir, 'report.json');
+    const digest = new Uint8Array(createHash('sha256').update('abc').digest());
+    const h = makeHeader(digest);
+    await writeFile(file, 'abc');
+    await writeFile(ots, serializeProof({ digest, root: { msg: digest, attestations: [{ kind: 'bitcoin', height: 42 }], children: [] } }));
+    const report = createVerificationReportJson(toHex(digest), { state: 'VERIFIED', detail: 'x',
+      bitcoin: { height: 42, blockHash: h.hashHex, blockTimeUtc: blockTimeUtc(parseHeader(h.raw)), sourcesAgreeing: ['a', 'b'], headerHex: toHex(h.raw) } });
+    await writeFile(saved, report);
+    let out = ''; let err = '';
+    const io = { out: (s: string) => { out += s; }, err: (s: string) => { err += s; } };
+    const check = async (code: number, target = file): Promise<void> => {
+      out = ''; err = '';
+      expect(await run(['verify-offline', target, ots, saved], io)).toBe(code);
+      expect(fetch).not.toHaveBeenCalled();
+    };
+    await check(0);
+    expect(out).toContain('MATCHED_TRUSTED_HEADER');
+    expect(out).not.toContain('VERIFIED');
+    const other = join(dir, 'other.txt');
+    await writeFile(other, 'xyz');
+    await check(3, other);
+    // Evidence is judged before the file is read, so a missing file does not change these.
+    for (const [text, reason] of [
+      ['{}', 'not a valid Unaltered verification report'],
+      [report.replace('"VERIFIED"', '"PENDING"'), 'does not record a confirmed Bitcoin result'],
+      [report.replace(/,\s*"headerHex": "[0-9a-f]+"/, ''), 'does not include the block header'],
+      [report + ' '.repeat(64 * 1024), 'not a valid Unaltered verification report'],
+    ] as const) {
+      await writeFile(saved, text);
+      await check(7, join(dir, 'not-present'));
+      expect(out).toBe('');
+      expect(err).toContain(reason);
+    }
   } finally { fetch.mockRestore(); await rm(dir, { recursive: true, force: true }); }
 });

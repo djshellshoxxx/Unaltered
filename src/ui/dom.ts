@@ -62,6 +62,16 @@ function attr(n: Node | undefined, name: string): string | null {
   return e && typeof e.getAttribute === 'function' ? e.getAttribute(name) : null;
 }
 
+function uniqueKeyedChild(parent: Node, key: string): Node | undefined {
+  let match: Node | undefined;
+  for (const child of Array.from(parent.childNodes)) {
+    if (attr(child, 'data-key') !== key) continue;
+    if (match) return undefined;
+    match = child;
+  }
+  return match;
+}
+
 function focusPath(root: Node): FocusStep[] | null {
   const active = typeof document === 'undefined' ? null : document.activeElement;
   if (!active || active === root || !root.contains(active)) return null;
@@ -69,7 +79,9 @@ function focusPath(root: Node): FocusStep[] | null {
   for (let n: Node | null = active; n && n !== root; n = n.parentNode) {
     const parent: Node | null = n.parentNode;
     if (!parent) return null;
-    steps.unshift({ tag: (n as Element).tagName, id: attr(n, 'id'), key: attr(n, 'data-key'), at: Array.prototype.indexOf.call(parent.childNodes, n) });
+    const key = attr(n, 'data-key');
+    if (key !== null && uniqueKeyedChild(parent, key) !== n) return null;
+    steps.unshift({ tag: (n as Element).tagName, id: attr(n, 'id'), key, at: Array.prototype.indexOf.call(parent.childNodes, n) });
   }
   return steps.length > 0 ? steps : null;
 }
@@ -84,7 +96,7 @@ function restoreFocus(root: Node, steps: FocusStep[]): void {
   } else {
     let cur: Node = root;
     for (const step of steps) {
-      const next: Node | undefined = cur.childNodes[step.at];
+      const next = step.key === null ? cur.childNodes[step.at] : uniqueKeyedChild(cur, step.key);
       if (!next || (next as Element).tagName !== step.tag || attr(next, 'id') !== step.id || attr(next, 'data-key') !== step.key) return;
       cur = next;
     }
@@ -160,6 +172,20 @@ export async function copyText(text: string): Promise<boolean> {
   } catch {
     return false;
   }
+}
+
+const flashing = new WeakMap<HTMLElement, { label: string | null; timer: ReturnType<typeof setTimeout> }>();
+/** Shows a short outcome on a button, then its own label again, however often it was pressed meanwhile. */
+export function flash(target: HTMLElement, msg: string, owner?: HTMLElement): void {
+  announce(msg, owner); // a changed button label is not reliably spoken (WCAG 4.1.3)
+  const earlier = flashing.get(target);
+  if (earlier) clearTimeout(earlier.timer);
+  const label = earlier ? earlier.label : target.textContent;
+  target.textContent = msg;
+  flashing.set(target, { label, timer: setTimeout(() => {
+    flashing.delete(target);
+    target.textContent = label;
+  }, 1500) });
 }
 
 export function formatBytes(n: number): string {

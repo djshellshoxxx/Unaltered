@@ -72,7 +72,8 @@ describe('upgrade lifecycle', () => {
     choose();
     button(t('upgrade.run'))!.focus();
     await run();
-    expect(doc.activeElement).toBe(button(t('common.cancel')));
+    // Not on Cancel: a held Enter would then run and cancel in turn.
+    expect(doc.activeElement).toBe(root.querySelector('.upgrade-result'));
     button(t('common.cancel'))!.dispatch('click');
     expect(doc.activeElement).toBe(button(t('upgrade.run')));
   });
@@ -87,7 +88,7 @@ describe('upgrade lifecycle', () => {
     button(t('common.cancel'))!.dispatch('click');
     button(t('upgrade.run'))!.dispatch('click');
     await vi.waitFor(() => expect(signals).toHaveLength(2));
-    complete({ ots: new Uint8Array(), status: 'pending', changed: false, unknownCalendars: [], calendars: [] });
+    complete({ ots: new Uint8Array(), status: 'pending', changed: false, bitcoinAdded: false, unknownCalendars: [], calendars: [] });
     await Promise.resolve();
     expect(button(t('upgrade.run'))!.disabled).toBe(true);
     expect(signals[1]!.aborted).toBe(false);

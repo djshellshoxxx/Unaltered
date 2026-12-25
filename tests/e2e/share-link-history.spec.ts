@@ -1,4 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
+import { TABLES } from '../../src/ui/strings';
 
 // main.ts routes on every hashchange. Back/Forward to a share link re-reads the same #h=, which is not a new link:
 // it must not replace the file the user chose since, clear its result or abort a running check.
@@ -82,4 +83,31 @@ test('a different share link still replaces the chosen file', async ({ page }) =
   await expect(page.locator('#verify .notice')).toContainText(PREFILLED);
   await expect(page.locator('#verify .notice code.digest')).toContainText(OTHER.slice(0, 4));
   await expect(page.locator('#verify')).not.toContainText('mine.txt');
+});
+
+test('a damaged link opens Verify and says so until a file is chosen', async ({ page }) => {
+  await page.goto(`/index.html#h=${LINK.slice(2)}`);
+  const notice = page.locator('#verify .notice');
+  await expect(notice).toHaveText(TABLES.en['verify.badLink']);
+  await page.setInputFiles('#verify-file', MINE);
+  await expect(notice).toHaveCount(0);
+  await page.locator('#nav-about').click();
+  await page.goBack();
+  await expect(notice).toHaveCount(0);
+});
+
+test('a damaged link clears the file and result of an earlier check', async ({ page }) => {
+  await page.goto('/index.html#verify');
+  await page.setInputFiles('#verify-file', MINE);
+  await page.setInputFiles('#verify-receipt', junk('receipt.ots'));
+  const check = page.getByRole('button', { name: 'Check', exact: true });
+  await check.click();
+  await expect(page.locator('.result-INVALID_PROOF')).toBeVisible();
+  await page.locator('#nav-about').click();
+  await page.goto(`/index.html#h=${LINK.slice(2)}`);
+  await expect(page.locator('#verify .notice')).toHaveText(TABLES.en['verify.badLink']);
+  // Beside the notice, an old result would read as the answer for the link.
+  await expect(page.locator('.result-INVALID_PROOF')).toHaveCount(0);
+  await expect(page.locator('#verify')).not.toContainText('mine.txt');
+  await expect(check).toBeDisabled();
 });

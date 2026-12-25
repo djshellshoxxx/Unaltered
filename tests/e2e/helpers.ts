@@ -1,3 +1,4 @@
+import AxeBuilder from '@axe-core/playwright';
 import { sha256 } from '@noble/hashes/sha2.js';
 import type { BrowserContext, Page } from '@playwright/test';
 import { fromHex, toHex } from '../../src/core/bytes';
@@ -5,6 +6,20 @@ import { serializeTree } from '../../src/core/ots/codec';
 import type { TsNode } from '../../src/core/ots/types';
 import { concat } from '../../src/core/bytes';
 import { makeHeader } from '../helpers/chain';
+
+/** WCAG 2.2 AA violations on the page as it stands, one line per rule. */
+export async function axeViolations(page: Page): Promise<string[]> {
+  // Firefox 159 can crash the tab when a script reads a reflected aria...Elements property (a null write in its
+  // Element::GetAttrAssociatedElementsForBindings), and axe asks for those before the attributes. The app sets only the
+  // attributes, so without the properties axe sees the same relations and runs the same rules.
+  if (page.context().browser()?.browserType().name() === 'firefox') {
+    await page.evaluate(() => {
+      for (const name of Object.getOwnPropertyNames(Element.prototype)) if (/^aria\w+Elements?$/.test(name)) Reflect.deleteProperty(Element.prototype, name);
+    });
+  }
+  const result = await new AxeBuilder({ page }).withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag22aa']).analyze();
+  return result.violations.map((v) => `${v.id}: ${v.nodes.map((n) => n.target.join(' ')).join(' | ')}`);
+}
 
 const CORS = { 'access-control-allow-origin': '*' };
 

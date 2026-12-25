@@ -27,10 +27,20 @@ export function detectKind(head: Uint8Array): FileKind {
   return 'other';
 }
 
+/** Native reads cannot be cancelled, but a stalled one must not retain a cancelled preprocessing slot. */
+export async function readBlob(blob: Blob, signal?: AbortSignal): Promise<Uint8Array> {
+  try {
+    return new Uint8Array(await awaitAbortable(blob.arrayBuffer(), signal));
+  } catch (error) {
+    if (error instanceof UnalteredError) throw error;
+    // The file is gone, changed or its device failed. The browser's own message can name it, so it is not passed on (SR-8).
+    throw new UnalteredError('INPUT_UNREADABLE', 'The browser stopped delivering the file. Try again, or copy the file to a local disk first.');
+  }
+}
+
 export async function detectBlob(blob: Blob, signal?: AbortSignal): Promise<FileKind> {
   if (signal?.aborted) throw new UnalteredError('ABORTED', 'Cancelled.');
-  // Native reads cannot be cancelled, but a stalled read must not retain a cancelled preprocessing slot.
-  const head = await awaitAbortable(blob.slice(0, 16).arrayBuffer(), signal);
+  const head = await readBlob(blob.slice(0, 16), signal);
   if (signal?.aborted) throw new UnalteredError('ABORTED', 'Cancelled.');
-  return detectKind(new Uint8Array(head));
+  return detectKind(head);
 }

@@ -1,8 +1,8 @@
 // Streaming SHA-256 over a Blob using @noble/hashes' incremental API (FR-1).
 // Shared by the Web Worker and the main-thread fallback so both paths are identical.
-import { sha256 } from '@noble/hashes/sha2.js';
 import { toHex } from '../bytes';
 import { UnalteredError } from '../errors';
+import { FileSha256 } from './file-sha256';
 
 export const CHUNK_SIZE = 4 * 1024 * 1024;
 export const CROSS_CHECK_MAX = 64 * 1024 * 1024;
@@ -123,11 +123,12 @@ export async function hashSource(src: ChunkSource, opts: StreamOptions = {}): Pr
   if (!Number.isSafeInteger(stallMs) || stallMs <= 0) {
     throw new UnalteredError('INPUT_INVALID', 'Invalid hashing stall timeout.');
   }
-  const h = sha256.create();
+  const h = new FileSha256();
   let done = 0;
   let stalls = 0;
   let abandonedDataReaders = 0;
   let reported = 0;
+  let eofWait = stallMs;
   let reader: ReadableStreamBYOBReader | null = null;
   // True only while awaiting a file read, so failures from callbacks or hashing are not relabelled (no per-chunk cost).
   let reading = false;
@@ -198,12 +199,15 @@ export async function hashSource(src: ChunkSource, opts: StreamOptions = {}): Pr
         // Let the file backend finish the slice before reopening it. A separate tiny view
         // observes EOF without transferring/detaching the reusable hashing buffer.
         reading = true;
-        const eof = await within(reader.read(new Uint8Array(1)), stallMs, opts.signal);
+        const eof = await within(reader.read(new Uint8Array(1)), eofWait, opts.signal);
         reading = false;
         if (isCancelled()) return null;
         if (eof === STALLED) {
           // This read owns only the separate one-byte EOF view, not a transferred full hashing buffer.
           // The slice's bytes were all delivered and hashed; only the end-of-slice confirmation is missing.
+          // Halve the next wait: a backend that never confirms then costs at most about 2 * stallMs per file,
+          // not stallMs for every slice.
+          eofWait = Math.ceil(eofWait / 2);
           void abandon(reader).catch(() => {});
         } else {
           if (!eof.done || eof.value?.byteLength) {

@@ -3,6 +3,7 @@ import { hashBlob } from '../../src/core/hash/hasher';
 import { UnalteredError } from '../../src/core/errors';
 import { mountStamp } from '../../src/ui/views/stamp';
 import { t } from '../../src/ui/strings';
+import { makeJpeg } from '../helpers/images';
 import { doc, type FElement, installFakeDom } from './ui-fake-dom';
 
 vi.mock('../../src/core/hash/hasher', () => ({ hashBlob: vi.fn() }));
@@ -18,9 +19,9 @@ beforeEach(() => {
 });
 afterEach(() => { restore(); vi.clearAllMocks(); });
 
-async function add(): Promise<FElement> {
+async function add(name = 'sample.txt', content: BlobPart = 'abc'): Promise<FElement> {
   const picker = root.querySelector('#stamp-file')!;
-  picker.files = [new File(['abc'], 'sample.txt')];
+  picker.files = [new File([content], name)];
   picker.dispatch('change');
   const card = root.querySelector('.item')!;
   // The minimal DOM implements Node.removeChild but not Element.remove. Match the native operation here.
@@ -61,5 +62,38 @@ describe('Stamp removal keyboard focus', () => {
     cancel.dispatch('click');
     await vi.waitFor(() => expect(card.querySelector('.error')?.textContent).toBe(t('stamp.cancelled')));
     expect(doc.activeElement).toBe(picker);
+  });
+  it('returns focus to the cleaning choice once the file is processed again', async () => {
+    const card = await add('photo.jpg', makeJpeg() as BlobPart);
+    const strip = (): FElement => card.all().find((node) => node.tagName === 'INPUT' && node.getAttribute('data-key') === 'strip')!;
+    vi.mocked(hashBlob).mockClear();
+    let finish!: () => void;
+    vi.mocked(hashBlob).mockImplementationOnce(() => new Promise((resolve) => { finish = () => resolve({ digest: new Uint8Array(32), hex: '1'.repeat(64), bytes: 3 }); }));
+    const before = strip();
+    before.focus();
+    before.checked = false;
+    before.dispatch('change');
+    // Held at the card while the choice is gone, not sent to the top of the page.
+    expect(doc.activeElement).toBe(card);
+    await vi.waitFor(() => expect(hashBlob).toHaveBeenCalledOnce());
+    finish();
+    await vi.waitFor(() => expect(card.querySelector('.digest')).not.toBeNull());
+    expect(doc.activeElement).toBe(strip());
+  });
+  it('does not move someone from Cancel onto the cleaning choice when processing ends', async () => {
+    const card = await add('photo.jpg', makeJpeg() as BlobPart);
+    vi.mocked(hashBlob).mockClear();
+    let finish!: () => void;
+    vi.mocked(hashBlob).mockImplementationOnce(() => new Promise((resolve) => { finish = () => resolve({ digest: new Uint8Array(32), hex: '1'.repeat(64), bytes: 3 }); }));
+    const strip = card.querySelector('[data-key="strip"]')!;
+    strip.focus();
+    strip.checked = false;
+    strip.dispatch('change');
+    await vi.waitFor(() => expect(hashBlob).toHaveBeenCalledOnce());
+    // A key press meant for Cancel must not switch cleaning and start again.
+    card.all().find((node) => node.tagName === 'BUTTON' && node.textContent === t('common.cancel'))!.focus();
+    finish();
+    await vi.waitFor(() => expect(card.querySelector('.digest')).not.toBeNull());
+    expect(doc.activeElement).toBe(root.querySelector('#stamp-file'));
   });
 });

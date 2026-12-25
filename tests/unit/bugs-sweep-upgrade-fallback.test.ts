@@ -22,7 +22,7 @@ beforeEach(() => {
 afterEach(() => { revokeAll(); restore(); setLang('en'); vi.clearAllMocks(); });
 
 async function run(overrides: Partial<UpgradeResult> = {}): Promise<void> {
-  vi.mocked(upgrade).mockResolvedValue({ ots: bytes, status: 'pending', changed: false, unknownCalendars: [],
+  vi.mocked(upgrade).mockResolvedValue({ ots: bytes, status: 'pending', changed: false, bitcoinAdded: false, unknownCalendars: [],
     calendars: [{ url: 'https://alice.btc.calendar.opentimestamps.org', ok: false, unreadable: true, error: 'Could not read response.' }], ...overrides });
   const picker = root.querySelector('#upgrade-receipt')!;
   picker.files = [{ name: 'receipt-$(untrusted).ots', size: bytes.length, arrayBuffer: async () => bytes.slice().buffer }];

@@ -1,13 +1,12 @@
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
-import AxeBuilder from '@axe-core/playwright';
 import { expect, test, type Page } from '@playwright/test';
 import { concat, fromHex, groupHex } from '../../src/core/bytes';
 import { serializeTree } from '../../src/core/ots/codec';
 import { LIVENESS_CANARIES } from '../../src/core/ots/liveness';
 import { makeJpeg } from '../helpers/images';
-import { bytesOf, cspViolations, installNetwork, sha256hex, watchViolations } from './helpers';
+import { axeViolations, bytesOf, cspViolations, installNetwork, sha256hex, watchViolations } from './helpers';
 
 const NOTE = bytesOf('hello e2e');
 const NOTE_HEX = sha256hex(NOTE);
@@ -91,7 +90,7 @@ test.describe('batch verification', () => {
     await page.locator('#batch-receipts').setInputFiles({ name: 'evidence.txt.ots', mimeType: 'application/octet-stream', buffer: Buffer.from([0, 1, 2]) });
     await page.getByRole('button', { name: 'Verify batch' }).click();
     await expect(page.locator('.batch-results')).toContainText('evidence.txt');
-    await expect(page.locator('.batch-results')).toContainText('INVALID_PROOF');
+    await expect(page.locator('.batch-results')).toContainText('The receipt is not valid');
   });
   test('pairs an original with the receipt name saved by Stamp', async ({ page, context }) => {
     await installNetwork(context);
@@ -111,7 +110,7 @@ test.describe('batch verification', () => {
       name: download.suggestedFilename(), mimeType: 'application/octet-stream', buffer: readFileSync((await download.path())!),
     });
     await page.getByRole('button', { name: 'Verify batch' }).click();
-    await expect(page.locator('.batch-results li')).toContainText('.note.txt: PENDING');
+    await expect(page.locator('.batch-results li')).toContainText('.note.txt: Not yet confirmed');
   });
   test('rejects missing matching receipts before verification', async ({ page }) => {
     await page.goto('/index.html#verify');
@@ -605,8 +604,7 @@ test.describe('accessibility (WCAG 2.2 AA)', () => {
     test(`axe: ${view}`, async ({ page }) => {
       await page.goto(`/index.html#${view}`);
       await page.waitForSelector(`#${view} h2`);
-      const r = await new AxeBuilder({ page }).withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag22aa']).analyze();
-      expect(r.violations.map((v) => `${v.id}: ${v.nodes.map((n) => n.target.join(' ')).join(' | ')}`)).toEqual([]);
+      expect(await axeViolations(page)).toEqual([]);
     });
   }
 
@@ -626,9 +624,9 @@ test.describe('accessibility (WCAG 2.2 AA)', () => {
   test('touch targets are at least 44px at 360px width', async ({ page }) => {
     await page.setViewportSize({ width: 360, height: 740 });
     await page.goto('/index.html#settings');
-    const small = await page.evaluate(() => {
+    const tooSmall = (within: string): Promise<string[]> => page.evaluate((scope) => {
       const bad: string[] = [];
-      for (const n of document.querySelectorAll('a, button, select, input:not(.file-input)')) {
+      for (const n of document.querySelectorAll(`${scope} :is(a, button, select, input:not(.file-input))`)) {
         const input = n as HTMLInputElement;
         // Associated native labels are part of the clickable target, for checkboxes and radios alike.
         const target = n.tagName === 'INPUT' && (input.type === 'checkbox' || input.type === 'radio') ? input.labels?.[0] ?? n : n;
@@ -636,13 +634,21 @@ test.describe('accessibility (WCAG 2.2 AA)', () => {
         if (r.width > 0 && (r.height < 43.5 || r.width < 43.5)) bad.push(`${n.tagName} ${n.textContent?.slice(0, 20)} ${Math.round(r.width)}x${Math.round(r.height)}`);
       }
       return bad;
-    });
-    expect(small).toEqual([]);
+    }, within);
+    expect(await tooSmall('body')).toEqual([]);
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
     const spanishLabel = page.locator('#lang label').filter({ has: page.getByRole('radio', { name: 'Español', exact: true }) });
     const box = await spanishLabel.boundingBox();
     expect(box).not.toBeNull();
     await spanishLabel.click({ position: { x: box!.width - 2, y: box!.height / 2 } });
     await expect(page.locator('html')).toHaveAttribute('lang', 'es');
+
+    // The offline check is a closed panel, so its radio choices have no size until it is opened.
+    await page.locator('#nav-verify').click();
+    await page.locator('.offline-check > summary').click();
+    for (const width of [360, 1280]) {
+      await page.setViewportSize({ width, height: 740 });
+      expect(await tooSmall('.offline-check'), `${width}px`).toEqual([]);
+    }
   });
 });

@@ -3,6 +3,7 @@ import { UnalteredError } from '../../src/core/errors';
 import { hashBlob, type HashResult } from '../../src/core/hash/hasher';
 import { stampBatch } from '../../src/core/ots/calendar';
 import { serializeProof } from '../../src/core/ots/codec';
+import { coreText } from '../../src/ui/core-text';
 import { revokeAll } from '../../src/ui/download';
 import { setLang, t } from '../../src/ui/strings';
 import { mountStamp, type StampView } from '../../src/ui/views/stamp';
@@ -42,6 +43,8 @@ beforeEach(() => {
   doc.body.appendChild(root);
   view = mountStamp(root as never);
   vi.mocked(hashBlob).mockResolvedValue(result);
+  // The cleanup below removes cards that hold a receipt nobody downloaded, which now asks first.
+  vi.stubGlobal('confirm', () => true);
 });
 afterEach(async () => {
   for (const node of root.all()) Object.assign(node, { remove() { node.parentNode?.removeChild(node); } });
@@ -50,6 +53,7 @@ afterEach(async () => {
   await new Promise<void>((resolve) => setTimeout(resolve, 0));
   revokeAll();
   restore();
+  vi.unstubAllGlobals();
   setLang('en');
 });
 
@@ -181,7 +185,9 @@ describe('bounded Stamp file processing', () => {
     await vi.waitFor(() => expect(card.querySelector('.error')?.textContent).toBe(t('stamp.rejected', { reason })));
     setLang('es');
     view.relabel();
-    expect(card.querySelector('.error')?.textContent).toBe(t('stamp.rejected', { reason }));
+    // The parser's own reason stays, now in the reader's language.
+    expect(coreText(reason)).not.toBe(reason);
+    expect(card.querySelector('.error')?.textContent).toBe(t('stamp.rejected', { reason: coreText(reason) }));
     expect(card.querySelector('.item-name')?.textContent).toBe('damaged.png');
     expect(hashBlob).not.toHaveBeenCalled();
   });

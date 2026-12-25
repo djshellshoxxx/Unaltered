@@ -14,6 +14,7 @@ import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { makeTarGz, makeZip } from './lib/archive.mjs';
+import { withoutKanjiText } from './lib/qr-decoder.mjs';
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const dist = join(root, 'dist');
@@ -32,7 +33,7 @@ const noble = JSON.parse(read('node_modules/@noble/hashes/package.json'));
 if (noble.version !== pkg.dependencies['@noble/hashes']) throw new Error('installed hash dependency differs from its exact manifest pin');
 const qr = JSON.parse(read('node_modules/jsqr/package.json'));
 if (qr.version !== pkg.dependencies.jsqr) throw new Error('installed QR decoder differs from its exact pin');
-const notices = `Unaltered\n${read('LICENSE')}\n@noble/hashes ${noble.version}\n${read('node_modules/@noble/hashes/LICENSE')}\njsQR ${qr.version}\n${read('node_modules/jsqr/LICENSE')}\nProject Nayuki QR generator\n${read('src/vendor/qrcodegen-LICENSE.txt')}`;
+const notices = `Unaltered\n${read('LICENSE')}\n@noble/hashes ${noble.version}\n${read('node_modules/@noble/hashes/LICENSE')}\njsQR ${qr.version} (changed by Unaltered: the Shift JIS table for Kanji text is left out)\n${read('node_modules/jsqr/LICENSE')}\nProject Nayuki QR generator\n${read('src/vendor/qrcodegen-LICENSE.txt')}`;
 if (notices.includes('*/')) throw new Error('a license notice cannot be embedded safely in a JavaScript comment');
 const licenseBanner = `/*! Unaltered and dependency licenses\n\n${notices}\n*/`;
 
@@ -62,6 +63,20 @@ function csp({ scriptSrc, styleSrc, workerSrc }) {
 }
 
 // ---- bundles --------------------------------------------------------------------------------------------------
+// Every bundle built here is recorded for the SR-4 gate, so a new worker cannot be left out of it.
+const bundles = [];
+let slimQrDecoders = 0;
+const slimQrDecoder = {
+  name: 'qr-decoder-without-kanji-text',
+  setup: (b) => b.onLoad({ filter: /[\\/]jsqr[\\/]dist[\\/]jsQR\.js$/ }, ({ path }) => {
+    slimQrDecoders++;
+    return { contents: withoutKanjiText(readFileSync(path, 'utf8').replace(/\r\n?/g, '\n')) };
+  }),
+};
+// Worker sources are inlined into main.js, so their notices ride on main.js's banner: a further copy costs between
+// 0.2 and 6 KiB gzip, by how far it lands from another. The hash worker keeps its own, which the license contract
+// (distributed-license.test.ts) reads.
+const noticed = new Set(['src/main.ts', 'src/core/hash/hasher.worker.ts']);
 async function bundle(entry, define) {
   const res = await build({
     absWorkingDir: root,
@@ -73,13 +88,19 @@ async function bundle(entry, define) {
     platform: 'browser',
     minify: true,
     legalComments: 'none',
-    banner: { js: licenseBanner },
+    banner: noticed.has(entry) ? { js: licenseBanner } : {},
     charset: 'ascii',
     sourcemap: false,
+    plugins: [slimQrDecoder],
     define,
+    // Only orders the modules; no code uses an undeclared name that this one exports. gzip looks back 32 KiB: with the
+    // cleaners first, the page's copy directly follows the worker's (the end of the source inlined in hasher.ts), which
+    // saves about 8 KiB of the NFR-3 budget.
+    inject: entry === 'src/main.ts' ? ['src/core/strip/index.ts'] : [],
     logLevel: 'error',
   });
   if (res.outputFiles.length !== 1) throw new Error('unexpected esbuild output');
+  bundles.push([entry, res.outputFiles[0].text]);
   return res.outputFiles[0].text;
 }
 
@@ -88,13 +109,16 @@ async function bundle(entry, define) {
 // loaded from its own URL would take its CSP only from HTTP headers, which static hosts do not send, and
 // `new Worker(url)` has no integrity check (SR-1, SR-3).
 const workerJs = await bundle('src/core/hash/hasher.worker.ts', {});
-const qrWorkerJs = await bundle('src/core/archive/qr-scan.worker.ts', {});
-const mainSingle = await bundle('src/main.ts', { __WORKER_URL__: 'null', __WORKER_INLINE__: JSON.stringify(workerJs), __FAVICON_BASE64__: JSON.stringify(faviconBase64), __QR_WORKER_INLINE__: JSON.stringify(qrWorkerJs) });
+// The second worker also cleans files (ADR-016). It is started through hasher.ts's makeQrWorker, hence the define's name.
+const mediaWorkerJs = await bundle('src/core/strip/media.worker.ts', {});
+if (slimQrDecoders !== 1) throw new Error('the QR decoder was not built the way its license notice says');
+const mainSingle = await bundle('src/main.ts', { __WORKER_URL__: 'null', __WORKER_INLINE__: JSON.stringify(workerJs), __FAVICON_BASE64__: JSON.stringify(faviconBase64), __QR_WORKER_INLINE__: JSON.stringify(mediaWorkerJs) });
 const mainMulti = mainSingle;
 const cliJs = (
-  await build({ absWorkingDir: root, entryPoints: ['src/cli/main.ts'], bundle: true, write: false, format: 'esm', target: 'node22', platform: 'node', minify: true, legalComments: 'none', charset: 'ascii', logLevel: 'error', banner: { js: `#!/usr/bin/env node\n${licenseBanner}` } })
+  await build({ absWorkingDir: root, entryPoints: ['src/cli/main.ts'], bundle: true, write: false, format: 'esm', target: 'node22', platform: 'node', define: { __CLI_VERSION__: JSON.stringify(version) }, minify: true, legalComments: 'none', charset: 'ascii', logLevel: 'error', banner: { js: `#!/usr/bin/env node\n${licenseBanner}` } })
 ).outputFiles[0].text;
 const cliName = `unaltered-cli-${version}.mjs`;
+bundles.push([cliName, cliJs]);
 const css = read('src/styles.css') + read('src/core/archive/qr-print.css');
 const template = read('src/index.html');
 // Only the builder may insert script/style/link tags: their bytes are SRI- or CSP-hash-pinned below. Searching generated
@@ -162,7 +186,7 @@ if (JSON.stringify(inlined('style')) !== JSON.stringify([css])) throw new Error(
 // (e.g. '"') and then skips real code. Text that merely mentions these words fails too; rephrase it. This is a text check
 // on minified output; the CSP (no 'unsafe-eval') is the runtime control.
 const codeGen = /\beval\b|\bFunction\b(?!\s*\.\s*prototype\b)/;
-for (const [name, code] of [['hash worker', workerJs], ['multi-file page', mainMulti], ['single-file page', mainSingle], ['CLI', cliJs]]) {
+for (const [name, code] of bundles) {
   if (codeGen.test(code)) throw new Error(`eval found in bundle: ${name}`);
 }
 
@@ -187,20 +211,35 @@ WINDOWS
      published with the release (signature: SHA256SUMS.sig). Letter case does not matter.
   2. Double-click "Open-Unaltered.cmd". It opens ${singleName} in your default browser. No installation, no internet needed for fingerprinting.
   3. Browser stamping and explorer verification need internet access to calendars and two Bitcoin block explorers.
-     Fingerprinting and cleaning pictures work completely offline.
+     Fingerprinting and cleaning pictures and audio work completely offline.
   "Verify-Checksums.ps1" (right-click > Run with PowerShell) only compares this folder with the SHA256SUMS inside the
   same zip: it finds damaged or incomplete copies, not deliberate changes.
 
 LINUX / MACOS
   To check that your copy is genuine, compare the archive you downloaded with the SHA256SUMS published with the release
   (signature: SHA256SUMS.sig): run sha256sum ${archive.linux} on Linux or shasum -a 256 ${archive.macos} on macOS.
-  Linux: run "sh open-unaltered.sh". macOS: right-click "Open-Unaltered.command" > Open (first time).
+  Linux: run "sh open-unaltered.sh".
+  macOS: open ${singleName} in a browser. "Open-Unaltered.command" only opens that file. To use it on macOS 15 or
+  later, try to open it once, then choose System Settings > Privacy & Security > Open Anyway (shown for about an hour).
+  On older macOS, right-click it > Open.
   "verify-checksums.sh" only compares this folder with the SHA256SUMS inside the same archive: it finds damaged or
   incomplete copies, not deliberate changes.
-  Command line (Node 22+): node unaltered-cli-${version}.mjs verify <file> [receipt.ots]
 
-OFFLINE HEADER COMPARISON (Node 22+, all systems)
-  node unaltered-cli-${version}.mjs verify-offline <file> <receipt.ots> <height> <block-hash> <header.hex>
+COMMAND LINE (needs Node.js 22 or newer)
+  Windows: .\\unaltered.cmd <command>   Linux and macOS: ./unaltered <command>  (or: sh unaltered <command>)
+    hash <file>...                 print SHA-256 fingerprints
+    stamp <file>...                create .ots receipts
+    upgrade <receipt.ots>...       complete pending receipts
+    verify <file> [receipt.ots]    check a file against its receipt, using two Bitcoin block explorers
+    clean <file> <out>             write a copy without picture or audio metadata
+    --help, --version              all commands and options; version
+  Stamping sends only blinded fingerprints to the listed calendars, never the file. A pending receipt is not proof.
+  The package runs offline for hash, clean, inspect and verify-offline; stamp, upgrade and verify need the internet.
+
+OFFLINE HEADER COMPARISON (all systems; on Windows write .\\unaltered.cmd instead of ./unaltered)
+  ./unaltered verify-offline <file> <receipt.ots> <height> <block-hash> <header.hex>
+  ./unaltered verify-offline <file> <receipt.ots> <report.json>   (a report you saved from a VERIFIED result)
+  Add --json before the file name for machine-readable output.
   Supply a trusted height-to-hash mapping and an 80-byte Bitcoin header encoded as 160 hex characters in header.hex.
   Result MATCHED_TRUSTED_HEADER compares the receipt with your evidence without any network access.
   Chain membership and height remain trusted inputs; this command does not perform Bitcoin consensus verification.
@@ -255,10 +294,61 @@ if ($bad -eq 0) {
 Read-Host 'Press Enter to close'
 `;
 
+// Command-line wrappers: `unaltered <command>` instead of a long node command. Both use the .mjs beside themselves.
+const oldNode = 'unaltered: Node.js 22 or newer is required, and the "node" found on PATH is older or does not start.';
+const noNode = 'unaltered: Node.js 22 or newer is required, and no "node" was found on PATH.';
+const nodeCheck = "process.exit(Number(process.versions.node.split('.')[0]) >= 22 ? 0 : 1)";
+// NoDefaultCurrentDirectoryInExePath: cmd would otherwise run a node.exe lying in the folder the user happens to be in,
+// such as a downloads folder. Delayed expansion stays off so that `!` in an argument or path survives. The CLI call is
+// the last line, so its exit code is the script's (no `exit /b` after it: `&&` and `||` may not see that code unless
+// the script was `call`ed), and it is not `call`ed, which would expand `%` a second time.
+const cmdWrapper = `@echo off
+rem Runs the Unaltered command line that sits next to this file. Needs Node.js 22 or newer.
+setlocal DisableDelayedExpansion
+set "NoDefaultCurrentDirectoryInExePath=1"
+set "unaltered_stop="
+node.exe -e "${nodeCheck}" >nul 2>nul
+if errorlevel 9009 goto missing
+if not "%errorlevel%"=="0" goto unusable
+goto run
+:missing
+echo ${noNode.replaceAll('"', "'")} 1>&2
+goto stop
+:unusable
+echo ${oldNode.replaceAll('"', "'")} 1>&2
+:stop
+set "unaltered_stop=1"
+:run
+rem Both ends share this last line: after an "exit /b 1" the prompt can still take the run for a success.
+if defined unaltered_stop ("%ComSpec%" /d /c exit 1) else node.exe "%~dp0${cliName}" %*
+`;
+// Symlinks are followed by hand (`readlink -f` is not on every macOS), so a link in ~/.local/bin works.
+const shWrapper = `#!/bin/sh
+# Runs the Unaltered command line that sits next to this script. Needs Node.js 22 or newer.
+self=$0
+while [ -L "$self" ]; do
+  link=$(readlink "$self") || break
+  case $link in
+    /*) self=$link ;;
+    *) self=$(dirname -- "$self")/$link ;;
+  esac
+done
+dir=$(CDPATH= cd -P -- "$(dirname -- "$self")" && pwd) || exit 1
+if ! command -v node >/dev/null 2>&1; then
+  echo '${noNode}' >&2
+  exit 1
+fi
+if ! node -e "${nodeCheck}" >/dev/null 2>&1; then
+  echo '${oldNode}' >&2
+  exit 1
+fi
+exec node "$dir/${cliName}" "$@"
+`;
+
 const lf = (s) => Buffer.from(s, 'utf8');
 const shLauncher = (open) => `#!/bin/sh
 # Opens the offline single-file build in the default browser.
-dir=$(cd "$(dirname "$0")" && pwd)
+dir=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 ${open}
 `;
 const linuxLauncher = shLauncher(`if command -v xdg-open >/dev/null 2>&1; then xdg-open "$dir/${singleName}"; else echo "Open $dir/${singleName} in a browser."; fi`);
@@ -267,7 +357,8 @@ const shVerify = (sumCmd, name) => `#!/bin/sh
 # Compares every file listed in this folder's SHA256SUMS with that list. Prints OK/FAILED per file.
 # This finds damaged or incomplete copies. It cannot show that the copy is genuine, because a changed copy can come with
 # a matching SHA256SUMS: for that, compare the downloaded archive with the SHA256SUMS published with the release.
-cd "$(dirname "$0")" || exit 1
+# CDPATH is cleared: it could otherwise lead a relative path to a different folder, which would then be checked.
+CDPATH= cd -- "$(dirname -- "$0")" || exit 1
 # Validate the entire manifest independently: BSD/GNU checksum tools differ in
 # how --strict handles empty manifests and malformed lines.
 if ! awk '
@@ -318,15 +409,18 @@ const windowsFiles = withSums([
   { name: 'README.txt', data: crlf(readme) },
   { name: 'Open-Unaltered.cmd', data: crlf(launcher) },
   { name: 'Verify-Checksums.ps1', data: crlf(psVerify) },
+  { name: 'unaltered.cmd', data: crlf(cmdWrapper) },
 ]);
 const linuxFiles = withSums([
   { name: 'README.txt', data: lf(readme) },
   { name: 'open-unaltered.sh', data: lf(linuxLauncher), mode: 0o755 },
+  { name: 'unaltered', data: lf(shWrapper), mode: 0o755 },
   { name: 'verify-checksums.sh', data: lf(shVerify('sha256sum --strict -c SHA256SUMS', archive.linux)), mode: 0o755 },
 ]);
 const macFiles = withSums([
   { name: 'README.txt', data: lf(readme) },
   { name: 'Open-Unaltered.command', data: lf(macLauncher), mode: 0o755 },
+  { name: 'unaltered', data: lf(shWrapper), mode: 0o755 },
   { name: 'verify-checksums.sh', data: lf(shVerify('shasum -a 256 --strict -c SHA256SUMS', archive.macos)), mode: 0o755 },
 ]);
 

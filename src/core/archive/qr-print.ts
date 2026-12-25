@@ -1,6 +1,7 @@
 import type { ArchivalQrSymbol } from './qr-encode';
 import type { QrPaper } from './qr-plan';
 import { MAX_QR_PRINT_SYMBOLS } from './qr-limits';
+import { printedPage } from './qr-collect';
 import { archiveText } from '../../ui/archive-strings';
 import { el } from '../../ui/dom';
 
@@ -50,7 +51,7 @@ export function createArchivalPrintSheet(symbols: readonly ArchivalQrSymbol[], r
         hex(symbol.frame.subarray(44, 76)) !== receiptSha256.toLowerCase()) throw new Error('Inconsistent archival QR symbol metadata');
   }
   const id = hex(symbols[0]!.frame.subarray(12, 28));
-  const totalPages = 2 + Math.ceil(Math.max(0, symbols.length - 2) / 4);
+  const totalPages = printedPage(symbols.length - 1) + 1;
   // Change the print language without redrawing any QR canvases or refreshing the generation time.
   const updates: Array<() => void> = [];
   type Key = Parameters<typeof archiveText>[0];
@@ -116,7 +117,7 @@ export function createArchivalPrintSheet(symbols: readonly ArchivalQrSymbol[], r
   let grid = el('div', { class: 'archival-grid' }); sheet.appendChild(grid);
   for (const symbol of symbols) {
     if (symbol.index === 2 || (symbol.index > 2 && (symbol.index - 2) % 4 === 0)) {
-      footer(sheet); sheet = page(2 + Math.floor((symbol.index - 2) / 4));
+      footer(sheet); sheet = page(printedPage(symbol.index));
       sheet.appendChild(el('h2', {}, text('print.extra')));
       grid = el('div', { class: 'archival-grid' }); sheet.appendChild(grid);
     }
@@ -134,7 +135,7 @@ export function createArchivalPrintSheet(symbols: readonly ArchivalQrSymbol[], r
     el('li', {}, text('print.digest')),
     el('li', {}, text('print.id')),
     el('li', {}, text('print.save'))));
-  appendix.appendChild(el('pre', { class: 'archival-spec' }, 'ots info receipt.ots\nots upgrade receipt.ots\nots verify --file ORIGINAL_FILE receipt.ots'));
+  appendix.appendChild(el('pre', { class: 'archival-spec' }, 'ots info receipt.ots\nots upgrade receipt.ots\nots verify -f ORIGINAL_FILE receipt.ots'));
   appendix.appendChild(el('p', {}, text('print.reference')));
   appendix.appendChild(el('p', {}, text('print.damage')));
   footer(appendix);

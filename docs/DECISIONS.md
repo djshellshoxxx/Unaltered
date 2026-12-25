@@ -225,3 +225,49 @@ on `404`, a readable 404 is shown as ordinary pending and no canary is sent. **L
 the 2026-11-11 container, whose proxy refuses the calendars):
 `npm run build && UNALTERED_LIVE_LIVENESS=1 npx playwright test tests/e2e/liveness-live.spec.ts --retries=0` on a host
 that reaches the calendars must show all three as reachable.
+
+---
+
+## ADR-015: The CLI is a full client (stamp, upgrade, clean)
+**Status:** Accepted for agent review on 2026-12-24 (extends ADR-011; answers risk R1 with SPEC section 9 option b).
+
+**Context.** The CLI could only hash and verify. A browser cannot read a calendar's pending `404` (ADR-014); Node has no
+CORS restriction, so there it is an ordinary "not yet confirmed".
+
+**Decision.** `stamp`, `upgrade` and `clean` are added on the same `src/core` code as the web app: the same network
+allowlist and `netFetch` policy, the same 2-calendar minimum, receipt format and cleaning allowlist. No new host, runtime
+dependency, key, account, config file or stored state. Inputs are opened read-only and every output is created
+exclusively, so nothing is overwritten. `upgrade` is not verification. Hashing uses `node:crypto` (about 8 times faster
+than `@noble/hashes` in a 512 MiB measurement on the development machine) and, up to 64 MiB, must agree with noble
+(FR-1).
+
+**Consequences.** (+) Stamping and upgrading work without a browser. (-) A second place that sends commitments to
+calendars; operators and the network path see the machine's IP address and timing, as with the web app.
+
+---
+
+## ADR-016: Clean files in a worker shared with QR scanning
+**Status:** Accepted
+
+**Context.** Parsing, checking and rewriting up to 256 MiB ran on the page's thread: the page froze and Cancel did nothing until it finished.
+
+**Decision.** `stripMetadata` hands the Blob to a worker and gets the finished outcome back; the output buffer is transferred, not copied. The worker starts the way ADR-010 prescribes (inlined source, `blob:` URL, the one `unaltered-worker` policy), so it inherits the page's CSP. Cleaning and QR scanning share one worker script (`core/strip/media.worker.ts`): both are occasional, each request gets its own worker, and that avoids a further way to start workers. Cancel terminates the worker. The page detects the format, checks the size limit and validates the answer's shape itself. If there is no worker, it fails, cannot read the Blob (WebKit, single file) or answers anything else, the page's thread decides from the file with the same code. There is no overall deadline, only one for starting.
+
+**Consequences.** (+) The page stays responsive, and Cancel works during cleaning. (+) A garbled message cannot turn a refusal into a cleaned copy. (-) The cleaners are in the bundle twice; module order in `scripts/build.mjs` keeps the second copy cheap. (-) The fallback still blocks the page, as before. (-) The page trusts a well-formed "cleaned" answer: the self-check runs in the worker, whose code is pinned like the page's own.
+
+---
+
+## ADR-017: Offline header check in the browser
+**Status:** Accepted for agent review on 2026-12-24.
+
+**Context.** The core and CLI can compare a receipt with a user-supplied block header
+([OFFLINE_VERIFICATION.md](OFFLINE_VERIFICATION.md)), but users of the web app and the single-file HTML could not.
+
+**Decision.** The Verify view has a collapsed "Check offline with a saved block header" section. It takes the file, the
+receipt and either a saved verification report or a typed height, block hash and 80-byte header, and calls
+`verifyWithTrustedHeader`. It makes no request. A match is titled "Matches the header you supplied", never "Verified",
+has its own icon and states that chain membership and height come from the user's source, that Bitcoin consensus was not
+checked, and that a report received with the receipt from an untrusted party adds no assurance.
+
+**Consequences.** (+) An offline comparison without installing the CLI. (-) Its value is only that of the header's
+source; the online explorer quorum (ADR-006) is unchanged and remains the only path to `VERIFIED`.

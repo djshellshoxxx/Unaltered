@@ -141,7 +141,11 @@ def write_env(path: Path, values: dict[str, str]) -> None:
         "RELEASE_NOTES_MODEL=openai/gpt-4o-mini",
         "",
     ]
-    path.write_text("\n".join(lines), encoding="utf-8")
+    # The user later adds tokens here, so only the owner may read it. A copied template .env could be more open.
+    path.unlink(missing_ok=True)
+    descriptor = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+    with os.fdopen(descriptor, "w", encoding="utf-8") as file:
+        file.write("\n".join(lines))
 
 
 def make_scripts_executable(root: Path) -> None:

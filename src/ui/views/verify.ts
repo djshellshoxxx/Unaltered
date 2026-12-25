@@ -1,75 +1,39 @@
 import { sha256 } from '@noble/hashes/sha2.js';
-// Verify view (FR-7, FR-8, FR-11) and receipt upgrade (FR-6).
+// Verify view (FR-7, FR-8, FR-11); receipt upgrade (FR-6) and the offline header check are mounted from their own modules.
 import { archivalCertificateControls, type ArchivalCertificateView } from '../archival-certificate';
 import { fromHex, groupHex, toHex } from '../../core/bytes';
-import { createVerificationReportJson } from '../../core/reports/verification';
 import { createEvidenceZip } from '../../core/reports/evidence-zip';
-import { pairEvidenceFiles } from '../../core/reports/batch-pair';
-import { verifyBatch, type BatchResult } from '../../core/reports/batch-verify';
-import { isAbort, safeMessage, UnalteredError } from '../../core/errors';
+import { isAbort, safeMessage } from '../../core/errors';
 import { hashBlob } from '../../core/hash/hasher';
 import { awaitAbortable } from '../../core/hash/stream';
-import { upgrade, type UpgradeResult } from '../../core/ots/calendar';
-import { parseProof } from '../../core/ots/codec';
-import type { CalendarLiveness } from '../../core/ots/liveness';
-import { LIMITS } from '../../core/ots/types';
-import { verify, type VerifyReport, type VerifyState } from '../../core/ots/verify';
+import { verify, type VerifyReport } from '../../core/ots/verify';
 import { announce, dropZone, el, formatBytes, setChildren } from '../dom';
-import { downloadLink, receiptName, revokeAll, revokeOwner, upgradedName } from '../download';
-import { stampConfigFromSettings, verifyConfigFromSettings } from '../state';
-import { t, type StringKey } from '../strings';
-import { localNodeInstructions, referenceUpgradeInstructions } from './about';
+import { revokeAll, revokeOwner } from '../download';
+import { focusOn, ignoreRepeat, settleFocus, waitAt } from '../run-focus';
+import { verifyConfigFromSettings } from '../state';
+import { coreText } from '../core-text';
+import { t } from '../strings';
+import { createOfflinePanel } from './offline-header';
+import { createUpgradePanel } from './upgrade';
+import { mountBatch } from './verify-batch';
+import { checkReceiptSize, renderReport, reportTitleKey } from './verify-result';
 
-const ICON: Record<VerifyState, string> = { VERIFIED: '✔', PENDING: '⏳', NO_MATCH_FILE: '✖', INVALID_PROOF: '✖', SOURCES_DISAGREE: '⚠', UNREACHABLE: '⚠' };
-const TITLE: Record<VerifyState, StringKey> = {
-  VERIFIED: 'verify.state.VERIFIED',
-  PENDING: 'verify.state.PENDING',
-  NO_MATCH_FILE: 'verify.state.NO_MATCH_FILE',
-  INVALID_PROOF: 'verify.state.INVALID_PROOF',
-  SOURCES_DISAGREE: 'verify.state.SOURCES_DISAGREE',
-  UNREACHABLE: 'verify.state.UNREACHABLE',
-};
-const BODY: Record<VerifyState, StringKey> = {
-  VERIFIED: 'verify.body.VERIFIED',
-  PENDING: 'verify.body.PENDING',
-  NO_MATCH_FILE: 'verify.body.NO_MATCH_FILE',
-  INVALID_PROOF: 'verify.body.INVALID_PROOF',
-  SOURCES_DISAGREE: 'verify.body.SOURCES_DISAGREE',
-  UNREACHABLE: 'verify.body.UNREACHABLE',
-};
-
-// A share-link check hashes no file, so wording that speaks about "this file" would overstate the result.
-const LINK_TITLE: Partial<Record<VerifyState, StringKey>> = { NO_MATCH_FILE: 'verify.state.link.NO_MATCH_FILE' };
-const LINK_BODY: Partial<Record<VerifyState, StringKey>> = {
-  VERIFIED: 'verify.link.VERIFIED',
-  PENDING: 'verify.link.PENDING',
-  NO_MATCH_FILE: 'verify.link.NO_MATCH_FILE',
-};
-
-const LIVENESS: Record<CalendarLiveness, StringKey> = {
-  reachable: 'upgrade.liveness.reachable',
-  unreachable: 'upgrade.liveness.unreachable',
-  unknown: 'upgrade.liveness.unknown',
-};
+export { renderReport };
 
 const HEX64 = /^[0-9a-f]{64}$/;
 
-function checkReceiptSize(file: File): void {
-  if (file.size > LIMITS.maxInputBytes) throw new UnalteredError('PROOF_TOO_LARGE', 'The receipt file is too large.');
-}
-
 export interface VerifyView {
-  setPrefill(hex: string | null): void;
+  /** `badLink`: the share link could not be used, which the view says until a file or a good link arrives. */
+  setPrefill(hex: string | null, badLink?: boolean): void;
   /** Re-renders every visible string in the current language from the retained state; never restarts work. */
   relabel(): void;
 }
 
 // What an output area shows, kept as data so a language switch can render it again without repeating the work.
 type Shown =
-  | { kind: 'working' }
-  | { kind: 'evidence-limit' }
+  | { kind: 'hashing'; progress: number }
+  | { kind: 'sources' }
   | { kind: 'report'; report: VerifyReport; hex: string; fromLink: boolean; certificate: ArchivalCertificateView }
-  | { kind: 'upgraded'; result: UpgradeResult; fileName: string }
   | { kind: 'error'; message: string }
   | null;
 
@@ -78,6 +42,7 @@ export function mountVerify(root: HTMLElement): VerifyView {
   let file: File | null = null;
   let receipt: File | null = null;
   let prefill: string | null = null;
+  let badLink = false;
   let busy = false;
   let exporting = false;
   let abort: AbortController | null = null;
@@ -86,12 +51,15 @@ export function mountVerify(root: HTMLElement): VerifyView {
   const inputs = el('div', { class: 'inputs' });
   const actions = el('div', { class: 'actions' });
   const out = el('div', { class: 'verify-result', 'aria-live': 'polite' });
-  const upOut = el('div', { class: 'upgrade-result', 'aria-live': 'polite' });
-  let upFile: File | null = null;
-  let upGeneration = 0;
-  let upAbort: AbortController | null = null;
+  // Export messages have their own place, so that they never replace the shown result.
+  const exportOut = el('div', { class: 'export-result', 'aria-live': 'polite' });
+  let exportMessage: 'limit' | { error: string } | null = null;
+  const upgradePanel = createUpgradePanel();
+  const offlinePanel = createOfflinePanel(root);
   let shown: Shown = null;
-  let upShown: Shown = null;
+  // The last file digest, so "Try again" repeats only the network step and never re-reads a large file.
+  let hashed: { file: File; digest: Uint8Array; hex: string } | null = null;
+  const batch = mountBatch(root);
 
   function show(next: Shown): void {
     if (next !== shown) {
@@ -102,22 +70,37 @@ export function mountVerify(root: HTMLElement): VerifyView {
     setChildren(out, render(next));
   }
 
-  function showUpgrade(next: Shown): void {
-    if (next !== upShown) revokeOwner(upOut);
-    upShown = next;
-    setChildren(upOut, ...renderUpgradeOutput(next));
+  function renderExport(): void {
+    setChildren(exportOut, exportMessage ? el('p', { class: 'error', role: 'alert' }, exportMessage === 'limit' ? t('evidence.limit') : coreText(exportMessage.error)) : null);
   }
-  const upInputs = el('div', { class: 'inputs' });
-  const upActions = el('div', { class: 'actions' });
 
-  // Supersedes any running verification: its result is discarded, so its hash worker and requests are stopped too.
-  function resetVerification(): void {
+  function showExport(next: typeof exportMessage): void {
+    exportMessage = next;
+    renderExport();
+  }
+
+  // Supersedes a running check or export: its result is discarded, so its hash worker and requests are stopped too.
+  function stopWork(): void {
     generation++;
     busy = false;
     exporting = false;
     abort?.abort();
     abort = null;
+  }
+
+  function resetVerification(): void {
+    stopWork();
+    showExport(null);
     show(null);
+  }
+
+  // Cancelling an export leaves the shown result alone.
+  function cancel(): void {
+    const start = exporting ? '#verify-zip' : '#verify-run';
+    if (exporting) stopWork();
+    else resetVerification();
+    renderActions();
+    settleFocus(actions.querySelector(start), {}, out, exportOut);
   }
 
   function renderInputs(): void {
@@ -133,7 +116,8 @@ export function mountVerify(root: HTMLElement): VerifyView {
             el('button', { type: 'button', class: 'button small', onclick: () => ((prefill = null), resetVerification(), renderInputs(), renderActions()) }, t('common.remove')),
           )
         : null,
-      dropZone({ id: 'verify-file', label: t('verify.dropFile'), hint: t('verify.dropFileHint'), help: t('help.verifyFile'), onFiles: (f) => ((file = f[0] ?? null), (prefill = file ? null : prefill), resetVerification(), renderInputs(), renderActions()) }),
+      badLink ? el('p', { class: 'notice warn' }, t('verify.badLink')) : null,
+      dropZone({ id: 'verify-file', label: t('verify.dropFile'), hint: t('verify.dropFileHint'), help: t('help.verifyFile'), onFiles: (f) => ((file = f[0] ?? null), (prefill = file ? null : prefill), (badLink = badLink && !file), resetVerification(), renderInputs(), renderActions()) }),
       file ? el('p', { class: 'picked' }, `${file.name} · ${formatBytes(file.size)}`) : null,
       el('h3', {}, t('verify.step2')),
       dropZone({ id: 'verify-receipt', label: t('verify.dropReceipt'), hint: t('verify.dropReceiptHint'), help: t('help.verifyReceipt'), accept: '.ots', onFiles: (f) => ((receipt = f[0] ?? null), resetVerification(), renderInputs(), renderActions()) }),
@@ -144,9 +128,9 @@ export function mountVerify(root: HTMLElement): VerifyView {
   function renderActions(): void {
     setChildren(
       actions,
-      el('button', { type: 'button', class: 'button primary big', disabled: busy || exporting || !receipt || (!file && !prefill), onclick: () => void run() }, busy ? t('verify.checking') : t('verify.check')),
-      busy || exporting ? el('button', { type: 'button', class: 'button', onclick: () => { resetVerification(); renderActions(); } }, t('common.cancel')) : null,
-      file && receipt && !busy ? el('button', { type: 'button', class: 'button', disabled: exporting, onclick: () => void downloadEvidenceBundle() }, exporting ? t('evidence.preparing') : t('evidence.downloadZip')) : null,
+      el('button', { id: 'verify-run', type: 'button', class: 'button primary big', disabled: busy || exporting || !receipt || (!file && !prefill), onclick: () => void run(), onkeydown: ignoreRepeat }, busy ? t('verify.checking') : t('verify.check')),
+      busy || exporting ? el('button', { id: 'verify-cancel', type: 'button', class: 'button', onclick: cancel }, t('common.cancel')) : null,
+      file && receipt && !busy ? el('button', { id: 'verify-zip', type: 'button', class: 'button', disabled: exporting, onclick: () => void downloadEvidenceBundle(), onkeydown: ignoreRepeat }, exporting ? t('evidence.preparing') : t('evidence.downloadZip')) : null,
     );
   }
 
@@ -159,10 +143,13 @@ export function mountVerify(root: HTMLElement): VerifyView {
     const current = (): boolean => operation === generation && !controller.signal.aborted && out.isConnected;
     exporting = true;
     abort = controller;
+    const held = focusOn(actions);
+    showExport(null);
+    if (held) waitAt(exportOut, held);
     renderActions();
     try {
       if (selectedFile.size + selectedReceipt.size > 16 * 1024 * 1024) {
-        show({ kind: 'evidence-limit' });
+        showExport('limit');
         return;
       }
       const [original, proof] = await awaitAbortable(Promise.all([selectedFile.arrayBuffer(), selectedReceipt.arrayBuffer()]), controller.signal);
@@ -177,17 +164,19 @@ export function mountVerify(root: HTMLElement): VerifyView {
         window.setTimeout(() => URL.revokeObjectURL(url), 60_000);
       }
     } catch (error) {
-      if (current()) show(isAbort(error) ? null : { kind: 'error', message: safeMessage(error) });
+      if (current() && !isAbort(error)) showExport({ error: safeMessage(error) });
     } finally {
       if (current()) {
         exporting = false;
         abort = null;
+        const waiting = focusOn(actions) ?? held;
         renderActions();
+        settleFocus(actions.querySelector('#verify-zip'), waiting, exportOut);
       }
     }
   }
 
-  async function run(): Promise<void> {
+  async function run(retry = false): Promise<void> {
     if (!receipt || busy || exporting) return;
     const selectedReceipt = receipt;
     const selectedFile = file;
@@ -197,17 +186,34 @@ export function mountVerify(root: HTMLElement): VerifyView {
     const current = (): boolean => operation === generation && !controller.signal.aborted && out.isConnected;
     busy = true;
     abort = controller;
+    // The retry or Check button is about to go or be disabled; hold keyboard users at the result area. The retry button
+    // goes for good, so its user is held even where a click does not focus it.
+    const held = focusOn(actions, out) ?? (retry ? { preventScroll: true } : null);
+    showExport(null);
+    show(selectedFile ? { kind: 'hashing', progress: 0 } : { kind: 'sources' });
+    if (held) waitAt(out, held);
     renderActions();
-    show({ kind: 'working' });
     try {
       checkReceiptSize(selectedReceipt);
       let digest: Uint8Array;
       let hex: string;
-      if (selectedFile) {
-        const h = await hashBlob(selectedFile, { signal: controller.signal });
+      if (retry && selectedFile && hashed?.file === selectedFile) {
+        ({ digest, hex } = hashed);
+        show({ kind: 'sources' });
+      } else if (selectedFile) {
+        const onProgress = (done: number): void => {
+          if (!current() || shown?.kind !== 'hashing') return;
+          // Only the bar moves: replacing the text would make screen readers repeat it on every chunk.
+          shown.progress = selectedFile.size === 0 ? 1 : Math.min(1, done / selectedFile.size);
+          const bar = out.querySelector('progress');
+          if (bar) bar.value = shown.progress;
+        };
+        const h = await hashBlob(selectedFile, { signal: controller.signal, onProgress });
         if (!current()) return;
         digest = h.digest;
         hex = h.hex;
+        hashed = { file: selectedFile, digest, hex };
+        show({ kind: 'sources' });
       } else {
         hex = selectedPrefill!;
         digest = fromHex(hex);
@@ -234,216 +240,28 @@ export function mountVerify(root: HTMLElement): VerifyView {
       if (current()) {
         busy = false;
         abort = null;
+        const waiting = focusOn(actions) ?? held;
         renderActions();
-      }
-    }
-  }
-
-  function resetUpgrade(): void {
-    upGeneration++;
-    upAbort?.abort();
-    upAbort = null;
-    showUpgrade(null);
-  }
-
-  function renderUpgrade(): void {
-    const hadActionFocus = upActions.contains(document.activeElement);
-    setChildren(
-      upInputs,
-      dropZone({ id: 'upgrade-receipt', label: t('upgrade.drop'), hint: t('verify.dropReceiptHint'), help: t('help.upgradeReceipt'), accept: '.ots', onFiles: (f) => { resetUpgrade(); upFile = f[0] ?? null; renderUpgrade(); } }),
-      upFile ? el('p', { class: 'picked' }, `${upFile.name} · ${formatBytes(upFile.size)}`) : null,
-    );
-    setChildren(upActions,
-      el('button', { id: 'upgrade-run', type: 'button', class: 'button primary', disabled: !upFile || upAbort !== null, onclick: () => void runUpgrade() }, t('upgrade.run')),
-      upAbort ? el('button', { id: 'upgrade-cancel', type: 'button', class: 'button', onclick: () => { resetUpgrade(); renderUpgrade(); } }, t('common.cancel')) : null,
-    );
-    if (hadActionFocus) upActions.querySelector<HTMLElement>(upAbort ? '#upgrade-cancel' : '#upgrade-run')?.focus();
-  }
-
-  async function runUpgrade(): Promise<void> {
-    if (!upFile || upAbort) return;
-    const f = upFile;
-    const controller = new AbortController();
-    upAbort = controller;
-    const operation = ++upGeneration;
-    const current = (): boolean => operation === upGeneration && !controller.signal.aborted && upOut.isConnected;
-    showUpgrade({ kind: 'working' });
-    renderUpgrade();
-    try {
-      checkReceiptSize(f);
-      const bytes = new Uint8Array(await f.arrayBuffer());
-      if (!current()) return;
-      parseProof(bytes);
-      // ADR-014: an unreadable pending lookup is followed by one fixed public canary per calendar (no user data).
-      const result = await upgrade(bytes, { ...stampConfigFromSettings(), signal: controller.signal, liveness: true });
-      if (!current()) return;
-      showUpgrade({ kind: 'upgraded', result, fileName: f.name });
-    } catch (e) {
-      if (current()) showUpgrade(isAbort(e) ? null : { kind: 'error', message: safeMessage(e) });
-    } finally {
-      if (current()) {
-        upAbort = null;
-        renderUpgrade();
+        // The answer; after an error the Check button, or the message itself where Try again was pressed.
+        settleFocus(out.querySelector('h3') ?? (retry ? out.querySelector('.error') : null) ?? actions.querySelector('#verify-run'), waiting, out);
       }
     }
   }
 
   function render(next: Shown): Node | null {
     if (!next) return null;
-    if (next.kind === 'working') return el('p', { role: 'status' }, t('verify.working'));
-    if (next.kind === 'evidence-limit') return el('p', { class: 'error', role: 'alert' }, t('evidence.limit'));
-    if (next.kind === 'error') return el('p', { class: 'error', role: 'alert' }, next.message);
+    if (next.kind === 'hashing') return el('label', { class: 'progress-label' }, t('verify.hashing'), el('progress', { max: 1, value: next.progress }));
+    if (next.kind === 'sources') return el('p', { role: 'status' }, t('verify.sources'));
+    if (next.kind === 'error') return el('p', { class: 'error', role: 'alert' }, coreText(next.message));
     if (next.kind === 'report') {
       const reportCard = renderReport(next.report, next.hex, next.fromLink, out);
+      if (next.report.state === 'UNREACHABLE') {
+        reportCard.appendChild(el('button', { id: 'verify-retry', type: 'button', class: 'button', onclick: () => void run(true) }, t('verify.tryAgain')));
+      }
       reportCard.appendChild(next.certificate.root);
       return reportCard;
     }
     return null;
-  }
-
-  function renderUpgradeOutput(next: Shown): (Node | null)[] {
-    if (!next || next.kind !== 'upgraded') return [render(next)];
-    const r = next.result;
-    const kids: (Node | null)[] = [];
-    const name = upgradedName(next.fileName);
-    const download = (): Node[] => [downloadLink(t('upgrade.download', { name }), name, r.ots, 'application/octet-stream', undefined, { owner: upOut, key: 'receipt' }), el('p', { class: 'muted' }, t('upgrade.newFile'))];
-    if (r.status === 'bitcoin-confirmed') {
-      kids.push(el('p', { class: 'notice warn', role: 'status' }, r.changed ? t('upgrade.confirmed') : t('upgrade.alreadyConfirmed')));
-    } else {
-      kids.push(el('p', { class: 'notice pending', role: 'status' }, t('upgrade.stillPending')));
-    }
-    if (r.status !== 'bitcoin-confirmed' && r.calendars.some((c) => c.unreadable)) {
-      kids.push(el('p', { class: 'notice pending' }, t('upgrade.unreadable')), livenessReport(r), referenceUpgradeInstructions());
-    }
-    if (r.changed) kids.push(...download());
-    if (r.unknownCalendars.length > 0) kids.push(el('p', { class: 'warn' }, t('upgrade.unknownCalendar', { hosts: r.unknownCalendars.join(', ') })));
-    const failed = r.calendars.filter((c) => !c.ok);
-    if (failed.length > 0) kids.push(el('ul', { class: 'calendars' }, ...failed.map((c) => el('li', {}, `✖ ${new URL(c.url).host} – ${c.error ?? ''}`))));
-    return kids;
-  }
-
-  /** Per-calendar canary hints (ADR-014). Not notices: they describe the calendar, never this receipt. */
-  function livenessReport(r: UpgradeResult): Node | null {
-    const byUrl = new Map<string, CalendarLiveness>();
-    for (const c of r.calendars) if (c.unreadable === true && c.liveness && !byUrl.has(c.url)) byUrl.set(c.url, c.liveness);
-    if (byUrl.size === 0) return null;
-    return el('div', { class: 'upgrade-liveness' },
-      el('p', {}, t('upgrade.liveness.intro')),
-      // Calendar replies settle in any order; list hosts alphabetically so the report is stable.
-      el('ul', {}, ...[...byUrl].sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)).map(([url, state]) => el('li', { 'data-liveness': state }, t(LIVENESS[state], { host: new URL(url).host })))));
-  }
-
-  // Batch inputs are separate from the single-file Verify workflow. Never match by upload order.
-  const batchRoot = el('section', { class: 'batch-verify' });
-  let batchFiles: File[] = [];
-  let batchReceipts: File[] = [];
-  let batchBusy = false;
-  let batchController: AbortController | null = null;
-  let batchGeneration = 0;
-  type BatchShown =
-    | { kind: 'working' | 'cancelled' | 'pair-error' }
-    | { kind: 'error'; message: string }
-    | { kind: 'results'; results: BatchResult<ReturnType<typeof pairEvidenceFiles>[number]>[] }
-    | null;
-  let batchShown: BatchShown = null;
-  const batchResults = el('div', { class: 'batch-results', 'aria-live': 'polite' });
-  const batchActions = el('div', { class: 'actions' });
-
-  function showBatch(next: BatchShown): void {
-    batchShown = next;
-    if (next === null) setChildren(batchResults);
-    else if (next.kind === 'working' || next.kind === 'cancelled')
-      setChildren(batchResults, el('p', { role: 'status' }, t(next.kind === 'working' ? 'batch.working' : 'batch.cancelled')));
-    else if (next.kind === 'pair-error')
-      setChildren(batchResults, el('p', { role: 'alert', class: 'error' }, t('batch.pairError')));
-    else if (next.kind === 'error')
-      setChildren(batchResults, el('p', { class: 'error', role: 'alert' }, next.message));
-    else if (next.kind === 'results')
-      setChildren(batchResults, el('ul', {}, ...next.results.map(item =>
-        el('li', {},
-          el('strong', {}, item.input.fileName + ': '),
-          el('span', {}, item.status === 'ERROR' ? t('batch.error') : item.status),
-          item.status !== 'ERROR' ? el('p', { class: 'muted' }, item.report.detail) : null,
-          item.status === 'VERIFIED' && item.report.bitcoin
-            ? el('p', {}, t('batch.block', { height: item.report.bitcoin.height })) : null,
-        ),
-      )));
-  }
-
-  function stopBatch(next: BatchShown): void {
-    batchGeneration++;
-    batchController?.abort();
-    batchController = null;
-    batchBusy = false;
-    showBatch(next);
-  }
-
-  function renderBatchActions(): void {
-    setChildren(batchActions,
-      el('p', {}, t('batch.selected', { files: batchFiles.length, receipts: batchReceipts.length })),
-      el('button', { type: 'button', class: 'button primary', disabled: batchBusy || !batchFiles.length || !batchReceipts.length,
-        onclick: () => void runBatch() }, t('batch.run')),
-      batchBusy ? el('button', { type: 'button', class: 'button', onclick: () => {
-        stopBatch({ kind: 'cancelled' });
-        renderBatchActions();
-      } }, t('common.cancel')) : null,
-    );
-  }
-  async function runBatch(): Promise<void> {
-    if (batchBusy) return;
-    const files = [...batchFiles];
-    const receipts = [...batchReceipts];
-    let pairs: ReturnType<typeof pairEvidenceFiles>;
-    try {
-      pairs = pairEvidenceFiles(files.map(f => f.name), receipts.map(f => f.name), receiptName);
-    } catch {
-      showBatch({ kind: 'pair-error' });
-      return;
-    }
-    const controller = new AbortController();
-    const generation = ++batchGeneration;
-    batchController = controller;
-    batchBusy = true;
-    renderBatchActions();
-    showBatch({ kind: 'working' });
-    try {
-      const result = await verifyBatch(pairs, async pair => {
-        if (controller.signal.aborted) throw new UnalteredError('ABORTED', 'Cancelled');
-        const f = files.find(f => f.name === pair.fileName)!;
-        const receipt = receipts.find(f => f.name === pair.receiptName)!;
-        checkReceiptSize(receipt);
-        const hashed = await hashBlob(f, { signal: controller.signal });
-        if (controller.signal.aborted) throw new UnalteredError('ABORTED', 'Cancelled');
-        const proof = new Uint8Array(await awaitAbortable(receipt.arrayBuffer(), controller.signal));
-        if (controller.signal.aborted) throw new UnalteredError('ABORTED', 'Cancelled');
-        return verify(hashed.digest, proof, verifyConfigFromSettings(controller.signal));
-      }, controller.signal);
-      if (generation !== batchGeneration || controller.signal.aborted) return;
-      showBatch({ kind: 'results', results: result });
-    } catch (error) {
-      if (generation === batchGeneration && !controller.signal.aborted)
-        showBatch({ kind: 'error', message: safeMessage(error) });
-    } finally {
-      if (generation === batchGeneration) {
-        batchBusy = false;
-        batchController = null;
-        renderBatchActions();
-      }
-    }
-  }
-  function renderBatch(): void {
-    setChildren(batchRoot,
-      el('h3', {}, t('batch.title')),
-      el('p', { class: 'muted' }, t('batch.instructions')),
-      dropZone({ id: 'batch-files', label: t('batch.files'), hint: t('batch.fileHint'), help: t('help.batchFiles'), multiple: true,
-        onFiles: files => { stopBatch(null); batchFiles = files; renderBatchActions(); } }),
-      dropZone({ id: 'batch-receipts', label: t('batch.receipts'), hint: t('batch.receiptHint'), help: t('help.batchReceipts'), multiple: true, accept: '.ots',
-        onFiles: files => { stopBatch(null); batchReceipts = files; renderBatchActions(); } }),
-      batchActions,
-      batchResults,
-    );
-    renderBatchActions();
-    showBatch(batchShown);
   }
 
   function renderFrame(): void {
@@ -453,31 +271,29 @@ export function mountVerify(root: HTMLElement): VerifyView {
       el('p', { class: 'lead' }, t('copy.stays')),
       inputs,
       actions,
+      exportOut,
       out,
+      offlinePanel.root,
       el('hr'),
-      batchRoot,
+      batch.root,
       el('hr'),
-      el('h3', {}, t('upgrade.title')),
-      el('p', {}, t('upgrade.intro')),
-      upInputs,
-      upActions,
-      upOut,
+      upgradePanel.root,
     );
   }
 
   renderFrame();
   renderInputs();
   renderActions();
-  renderUpgrade();
-  renderBatch();
 
   return {
-    setPrefill(hex) {
+    setPrefill(hex, bad = false) {
       const next = hex && HEX64.test(hex) ? hex : null;
-      if (next !== prefill) resetVerification();
+      // A damaged link is new input too: an earlier result beside its notice would read as the answer for the link.
+      if (next !== prefill || bad) resetVerification();
       prefill = next;
+      badLink = bad;
       // A link and a chosen file are alternatives: Check uses the file when there is one, so showing both would mislead.
-      if (next) file = null;
+      if (next || bad) file = null;
       renderInputs();
       renderActions();
     },
@@ -485,65 +301,12 @@ export function mountVerify(root: HTMLElement): VerifyView {
       renderFrame();
       renderInputs();
       renderActions();
-      renderUpgrade();
-      renderBatch();
+      offlinePanel.relabel();
+      batch.relabel();
+      upgradePanel.relabel();
       if (shown?.kind === 'report') shown.certificate.relabel();
+      renderExport();
       setChildren(out, render(shown));
-      showUpgrade(upShown);
     },
   };
-}
-
-function reportTitleKey(state: VerifyState, fromLink: boolean): StringKey {
-  return (fromLink ? LINK_TITLE[state] : undefined) ?? TITLE[state];
-}
-
-export function renderReport(r: VerifyReport, hex: string, fromLink: boolean, owner?: object): HTMLElement {
-  const title = reportTitleKey(r.state, fromLink);
-  const linkBody = fromLink ? LINK_BODY[r.state] : undefined;
-  const detailRows: Node[] = [
-    el('dt', {}, t('verify.d.fingerprint')),
-    el('dd', {}, el('code', { class: 'digest' }, groupHex(hex)), fromLink ? el('span', { class: 'muted' }, ` ${t('verify.d.fromLink')}`) : null),
-  ];
-  if (r.bitcoin) {
-    detailRows.push(
-      el('dt', {}, t('verify.d.block')),
-      el('dd', {}, String(r.bitcoin.height)),
-      el('dt', {}, t('verify.d.blockHash')),
-      el('dd', {}, el('code', { class: 'digest' }, r.bitcoin.blockHash)),
-      el('dt', {}, t('verify.d.time')),
-      el('dd', {}, t(fromLink ? 'verify.d.noLater.link' : 'verify.d.noLater', { time: r.bitcoin.blockTimeUtc })),
-      el('dt', {}, t('verify.d.sources')),
-      el('dd', {}, r.bitcoin.sourcesAgreeing.join(', ')),
-    );
-  }
-  if (r.pendingCalendars && r.pendingCalendars.length > 0) {
-    detailRows.push(el('dt', {}, t('verify.d.calendars')), el('dd', {}, r.pendingCalendars.join(', ')));
-  }
-  const card = el(
-    'div',
-    { class: `result result-${r.state}`, role: 'status' },
-    el('div', { class: 'result-head' }, el('span', { class: 'icon', 'aria-hidden': 'true' }, ICON[r.state]), el('h3', {}, t(title))),
-    el('p', {}, t(linkBody ?? BODY[r.state])),
-    // The core detail describes a file; the link-specific body replaces it.
-    r.state !== 'VERIFIED' && !linkBody && r.detail ? el('p', { class: 'muted' }, r.detail) : null,
-    el('dl', { class: 'details' }, ...detailRows),
-  );
-  if (r.state === 'VERIFIED') {
-    card.appendChild(
-      el(
-        'div',
-        { class: 'notice trust' },
-        el('p', {}, el('strong', {}, t('verify.trust.title')), ' ', t('verify.trust.l1')),
-        el('p', {}, t('verify.trust.l2')),
-        el('p', { class: 'muted' }, t('verify.trust.timeCaveat')),
-        localNodeInstructions(),
-      ),
-    );
-  }
-  if (r.state === 'PENDING') card.appendChild(el('p', { class: 'notice pending' }, t('copy.pendingNotProof')));
-  card.appendChild(downloadLink(t('verify.downloadReport'), 'unaltered-verification-report.json',
-    new Blob([createVerificationReportJson(hex, r, fromLink ? 'share-link' : 'file')], { type: 'application/json' }),
-    'application/json', undefined, owner ? { owner, key: 'verification-report' } : undefined));
-  return card;
 }

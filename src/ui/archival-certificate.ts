@@ -24,7 +24,8 @@ export interface ArchivalCertificateView {
 
 /** Reused by Stamp and Verify; encoding is never submitted to a remote service. */
 export function archivalCertificateControls(readReceipt: () => Promise<Uint8Array>,
-  verified?: { receiptSha256: string; fileSha256: string; bitcoin: NonNullable<CertificateContext['verifiedBitcoin']> }): ArchivalCertificateView {
+  verified?: { receiptSha256: string; fileSha256: string; bitcoin: NonNullable<CertificateContext['verifiedBitcoin']> },
+  onSaved?: () => void): ArchivalCertificateView {
   let preference: QrPreference = 'auto';
   let paper: QrPaper = 'a4';
   let includeLabel = false;
@@ -100,7 +101,8 @@ export function archivalCertificateControls(readReceipt: () => Promise<Uint8Arra
         buildId: document.getElementById('build-hash')?.textContent?.trim() || 'unknown',
       });
       const heading = el('h2', { tabindex: -1 }, t('archive.previewTitle'));
-      const previewRoot = el('section', { class: 'archival-preview', 'aria-label': t('archive.previewTitle') });
+      // Focusable, so that a click on its text counts as being here when a run behind it ends.
+      const previewRoot = el('section', { class: 'archival-preview', tabindex: -1, 'aria-label': t('archive.previewTitle') });
       const toolbar = el('div', { class: 'archival-toolbar' });
       const close = (restoreFocus = true): void => {
         revokeOwner(previewRoot);
@@ -112,7 +114,7 @@ export function archivalCertificateControls(readReceipt: () => Promise<Uint8Arra
       const printButton = el('button', { type: 'button', class: 'button', onclick: () => window.print() }, t('archive.print'));
       const closeButton = el('button', { type: 'button', class: 'button', onclick: () => close() }, t('archive.close'));
       const digitalReceipt = downloadLink(t('archive.saveDigital'), 'unaltered-receipt.ots', bytes,
-        'application/octet-stream', undefined, { owner: previewRoot, key: 'original-receipt' });
+        'application/octet-stream', onSaved, { owner: previewRoot, key: 'original-receipt' });
       const digitalAdvice = el('strong', {}, t('archive.digitalFirst'));
       const digitalExplanation = el('span', {}, ' ' + t('archive.digitalHelp'));
       const digitalGuidance = el('p', { class: 'archival-digital-guidance' }, digitalAdvice, digitalExplanation);
@@ -121,6 +123,8 @@ export function archivalCertificateControls(readReceipt: () => Promise<Uint8Arra
       toolbar.appendChild(digitalReceipt);
       toolbar.appendChild(printButton);
       toolbar.appendChild(closeButton);
+      const pngList = el('div', { class: 'archival-png-list' });
+      toolbar.appendChild(pngList);
       for (const canvas of Array.from(sheet.querySelectorAll<HTMLCanvasElement>('canvas[data-archival-frame]'))) {
         const index = Number(canvas.dataset.archivalFrame);
         const pngButton = el('button', { type: 'button', class: 'button small', onclick: () => {
@@ -132,7 +136,7 @@ export function archivalCertificateControls(readReceipt: () => Promise<Uint8Arra
           }, 'image/png');
         } }, t('archive.png', { index: index + 1, total: symbols.length }));
         pngButtons.push({ button: pngButton, index });
-        toolbar.appendChild(pngButton);
+        pngList.appendChild(pngButton);
       }
       const presentation: CertificatePreview = {
         close,

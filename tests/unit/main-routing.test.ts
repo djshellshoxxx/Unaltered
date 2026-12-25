@@ -1,9 +1,9 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
-const views = vi.hoisted(() => ({ setPrefill: vi.fn(), relabel: vi.fn() }));
+const views = vi.hoisted(() => ({ setPrefill: vi.fn(), relabel: vi.fn(), refreshSaveRows: vi.fn() }));
 vi.mock('../../src/ui/archive-tools', () => ({ mountArchiveTools() {} }));
 vi.mock('../../src/ui/views/verify', () => ({ mountVerify: () => views }));
-vi.mock('../../src/ui/views/stamp', () => ({ mountStamp: () => ({ relabel() {} }) }));
+vi.mock('../../src/ui/views/stamp', () => ({ mountStamp: () => views }));
 vi.mock('../../src/ui/views/about', () => ({ mountAbout() {} }));
 vi.mock('../../src/ui/views/settings', () => ({ mountSettings() {} }));
 
@@ -53,9 +53,28 @@ describe('share-link navigation', () => {
       const { navigate } = await start(`#h=${first}`);
       expect(views.setPrefill).toHaveBeenLastCalledWith(first);
       navigate(invalid);
-      expect(views.setPrefill).toHaveBeenLastCalledWith(null);
+      expect(views.setPrefill).toHaveBeenLastCalledWith(null, true);
     });
   }
+  it('lets the Stamp cards catch up with Settings only when that view is shown', async () => {
+    const { navigate } = await start('#settings');
+    expect(views.refreshSaveRows).not.toHaveBeenCalled();
+    navigate('#stamp');
+    expect(views.refreshSaveRows).toHaveBeenCalledOnce();
+    expect(views.relabel).not.toHaveBeenCalled();
+  });
+  it('flags a damaged link once, not again when history returns to it', async () => {
+    const { navigate, document } = await start('#h=broken');
+    expect(views.setPrefill).toHaveBeenCalledExactlyOnceWith(null, true);
+    expect(document.title).toBe('Verify · Unaltered');
+    navigate('#about');
+    navigate('#h=broken');
+    expect(views.setPrefill).toHaveBeenCalledOnce();
+    navigate(`#h=${first}`);
+    expect(views.setPrefill).toHaveBeenLastCalledWith(first);
+    navigate('#h=broken');
+    expect(views.setPrefill).toHaveBeenLastCalledWith(null, true);
+  });
   it('keeps the same share-link state across ordinary navigation and history', async () => {
     const { navigate } = await start(`#h=${first}`);
     navigate('#about');

@@ -208,6 +208,20 @@ describe('FR-1 hashing', () => {
       expect(result!.hex).toBe(expected);
       expect(f.ranges).toEqual([[0, 3], [3, 6], [6, 7]]);
     });
+    it('bounds the total wait when a backend never confirms the end of any slice', async () => {
+      vi.useFakeTimers();
+      try {
+        const large = Uint8Array.from({ length: 256 }, (_, i) => i);
+        const f = stallingBlob(large, (_start, _attempt, phase) => phase === 'eof');
+        const started = Date.now();
+        let finishedAfter = Infinity;
+        const hashing = hashSource(f.blob, { chunkSize: 1, stallMs: 30_000 }).then((r) => { finishedAfter = Date.now() - started; return r; });
+        await vi.advanceTimersByTimeAsync(256 * 30_000 + 1_000);
+        expect((await hashing)!.hex).toBe(createHash('sha256').update(large).digest('hex'));
+        expect(f.ranges.length).toBe(256); // One reader per slice: nothing was read twice.
+        expect(finishedAfter).toBeLessThan(2 * 30_000 + 1_000); // Not one full stall timeout per slice (over two hours).
+      } finally { vi.useRealTimers(); }
+    });
     it('does not treat a slow but steadily delivering slice as a stall (progress-based timeout)', async () => {
       // One byte per pull, each well under stallMs, but a whole 3-byte region takes longer than stallMs.
       // Drive this synthetic backend with fake time so host scheduling cannot turn progress into a false stall.

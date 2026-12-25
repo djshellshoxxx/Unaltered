@@ -45,7 +45,7 @@ Let anyone prove that a specific file existed, byte for byte, **before** a given
 
 ### FR-1 Local hashing
 - The app MUST compute SHA-256 of the selected file entirely on the device.
-- Hashing MUST run in a Web Worker, reading the `Blob` in chunks (default 4 MiB) using the incremental API (`sha256.create().update(chunk)...digest()`), so memory use does not scale with file size.
+- Hashing MUST run in a Web Worker, reading the `Blob` in chunks (default 4 MiB) using the library's incremental API (`create().update(chunk)...digest()`), so memory use does not scale with file size.
 - The UI MUST show progress and allow cancel (`AbortSignal`).
 - **Acceptance:** output equals `sha256sum` for all vectors in `tests/vectors/sha256.json`; a 2 GiB file hashes with peak extra memory below 200 MiB (measured in CI browser test); main thread never blocked for more than 50 ms.
 - For files up to 64 MiB the app SHOULD also compute the digest with `crypto.subtle.digest` and MUST abort with an internal-error message if the two results differ (runtime differential check).
@@ -177,6 +177,7 @@ src/
     errors.ts              typed error taxonomy
     hash/hasher.ts         main-thread API; spawns worker
     hash/hasher.worker.ts  streaming SHA-256
+    hash/file-sha256.ts    the library's SHA-256 with its state in typed words (speed only)
     ots/types.ts           Op, Attestation, Timestamp, ProofStatus
     ots/codec.ts           parse/serialise .ots (bounded, no recursion on untrusted depth)
     ots/ops.ts             append/prepend/sha256 ops
@@ -265,20 +266,27 @@ At no step does the file, its name, or its metadata cross the network.
 
 **Principle:** allowlist, never blocklist. Re-emit only parts known to be safe. Anything unknown is dropped; anything malformed causes refusal.
 
+**Where it runs:** in a Web Worker, which Cancel terminates (ADR-016). If no worker can answer, the page's own thread (and Node) runs the same code. The page accepts a worker answer only if it is exactly one of the three outcomes; anything else counts as no answer.
+
+**Report:** fixed labels for what was removed, never values. For EXIF the kinds of identifying data are named (`EXIF_KINDS`: GPS location, camera make or model, serial number, date and time, software name, embedded thumbnail). That inspection is read-only and never affects the outcome or the output. `colorProfileRemoved` is set when an ICC profile, or PNG colour space data that is not sRGB's (8.2), was dropped, because colours can then shift.
+
 ### 8.1 JPEG
-Keep: SOI, DQT, DHT, SOF0-SOF15 (excluding DHT/JPG/DAC marker codes), DRI, SOS and its entropy-coded data, RSTn, EOI, APP0 only if it is a valid JFIF header, APP14 "Adobe" (needed for correct colour transform).
+Keep: SOI, DQT, DHT, SOF0-SOF15 (excluding DHT/JPG/DAC marker codes), DRI, SOS and its entropy-coded data, RSTn, EOI, APP0 only if it is a valid JFIF header (the first one before the first scan), APP14 "Adobe" (needed for correct colour transform; the last one before the first scan, reduced to its 12 defined bytes).
 Drop: APP1 (EXIF, XMP, including embedded thumbnails and MakerNotes), APP2 (ICC and MPF: **default drop**, see open question Q3), APP3-APP13 (including Photoshop IRB/IPTC in APP13), APP15, COM, and **any bytes after EOI** (can hide appended data or secondary images).
+Fill bytes (0xFF) before any marker, including restart markers, are dropped. Every scan needs a DQT before it, except in lossless files (SOF3), which have none.
 Self-check: re-parse output and assert only allowlisted markers remain.
-Orientation: removing EXIF Orientation can change how the image displays. If the original has Orientation other than 1, the UI MUST warn and offer to proceed. A lossy re-encode path is a possible later option, not v0.1. **[Q4]**
+Orientation: removing EXIF Orientation can change how the image displays. If the original has Orientation other than 1, the UI MUST warn and offer to proceed. If a file states it several times (blocks, the main and Exif directories, repeated entries), one value other than 1 is enough. A lossy re-encode path is a possible later option, not v0.1. **[Q4]**
 
 ### 8.2 PNG
 Keep: signature, IHDR, PLTE, tRNS, IDAT, IEND, and sRGB (rendering intent).
-Drop: all other chunks (including eXIf, tEXt, zTXt, iTXt, tIME, iCCP, pHYs, bKGD, gAMA, cHRM and any private chunk) and any bytes after IEND.
+Drop: all other chunks (including eXIf, tEXt, zTXt, iTXt, tIME, iCCP, cICP, pHYs, bKGD, gAMA, cHRM and any private chunk) and any bytes after IEND.
+Colours: dropping these also sets `colorProfileRemoved`: cICP, unless it describes sRGB; and, without an sRGB chunk, cHRM or a gAMA other than 1/2.2.
 Verify every chunk CRC. Animated PNG (acTL/fcTL/fdAT) → `unsupported`.
+Orientation: browsers also rotate PNGs by `eXIf`, so the rule and warning of 8.1 apply.
 
 ### 8.2a Audio (WAV, MP3) — v0.3, ADR-012
 Normative rules, same fail-closed contract as 8.1/8.2; the digest is computed over the cleaned copy only.
-- **WAV (RIFF/WAVE).** Chunk allowlist: `fmt `, `data`, `fact`, plus musical loop/cue data `smpl`, `inst`, `cue `. Everything else is removed (`LIST/INFO`, `bext`, `iXML`, `id3 `, `_PMX`, unknown). `fmt ` must precede one `data`; chunk lengths must fit inside the RIFF size; odd-chunk pad bytes are rewritten as zero; the RIFF size is recomputed; bytes after the RIFF end are dropped. RF64, and XMA (format 0x0165, whose `fmt ` has no `cbSize`), are *unsupported* (never called clean). Bytes a decoder ignores would survive cleaning unseen, so one of each kept chunk is copied, reduced to its defined fields: bytes after `fmt ` (16 bytes, or 18 + `cbSize`), `fact` (4), `inst` (7), `cue ` (its cue points) and `smpl` (its loops) are dropped; PCM, IEEE float, A-law and µ-law formats, also as `WAVE_FORMAT_EXTENSIBLE` sub-formats, keep no format extension; `smpl` sampler-specific data is dropped and its manufacturer/product IDs are zeroed; a repeated kept chunk, or one whose fields do not fit, is removed. Non-zero bytes dropped or zeroed this way are reported.
+- **WAV (RIFF/WAVE).** Chunk allowlist: `fmt `, `data`, `fact`, plus musical loop/cue data `smpl`, `inst`, `cue `. Everything else is removed (`LIST/INFO`, `bext`, `iXML`, `id3 `, `_PMX`, unknown). `fmt ` must precede one `data`; chunk lengths must fit inside the RIFF size; a `data` length of zero is refused, because interrupted and streamed recordings keep it although samples follow; odd-chunk pad bytes are rewritten as zero, and one missing after the last chunk (as some writers leave it) is added; the RIFF size is recomputed; bytes after the RIFF end are dropped. RF64, and XMA (format 0x0165, whose `fmt ` has no `cbSize`), are *unsupported* (never called clean). Bytes a decoder ignores would survive cleaning unseen, so one of each kept chunk is copied, reduced to its defined fields: bytes after `fmt ` (16 bytes, or 18 + `cbSize`), `fact` (4), `inst` (7), `cue ` (its cue points) and `smpl` (its loops) are dropped; PCM, IEEE float, A-law and µ-law formats, also as `WAVE_FORMAT_EXTENSIBLE` sub-formats, keep no format extension; `smpl` sampler-specific data is dropped and its manufacturer/product IDs are zeroed; a repeated kept chunk, or one whose fields do not fit, is removed. Non-zero bytes dropped or zeroed this way are reported.
 - **MP3.** Remove leading ID3v2 tags (known major versions 2–4, up to 8, honouring the footer flag and zero padding), a trailing APEv2 tag, and a trailing ID3v1 tag. Walk every MPEG Layer III frame using its declared bitrate, sample rate and padding; reject reserved header values, truncated frames and unrecognised bytes outside the frames. Free-format bitrate is *unsupported* because its frame boundaries cannot be determined from these headers alone. Audio frames are copied byte-for-byte.
 - **Stated limits.** Audio watermarks, encoder strings inside the Xing/Info frame, and anything inside audio frames or `data` samples are not inspected. Nor are the values of the WAV fields that are kept (format parameters, codec extension data of compressed formats, cue positions, loop points). Other audio formats (FLAC, AAC/M4A, OGG, AIFF) are *unsupported* and require the hidden-data acknowledgement.
 - **Tests.** `tests/unit/audio.test.ts`: secrets absent after cleaning, idempotence, byte-stability, malformed/truncated/oversized-length rejection.
@@ -297,6 +305,7 @@ All network I/O goes through `core/net/fetch.ts`, which:
 - permits only hosts in `core/net/allowlist.ts` and mirrors the same list in CSP `connect-src`;
 - uses `credentials: 'omit'`, `referrerPolicy: 'no-referrer'`, `cache: 'no-store'`;
 - enforces a timeout (default 15 s), a response size cap (default 256 KiB), and HTTPS only;
+- repeats a stamp submission or explorer lookup at most once, after a dropped connection or a 5xx answer and within the same timeout; upgrades are never repeated ([NETWORK.md](NETWORK.md) sections 1 and 2);
 - never logs request bodies.
 
 **Initial allowlist (verify each in M0-3 before committing):**
@@ -401,5 +410,5 @@ Where the code is stricter than, or fills a gap in, this document. See `docs/AUD
 - **SR-1 / SR-3:** both builds use `worker-src blob:` instead of `'self'`. The hash worker's source is inlined in the page script (SRI-pinned `main.js`, or the CSP-hashed inline script) and started from a `blob:` URL, which inherits the page CSP; it is never loaded from its own URL, whose CSP would come only from HTTP headers (ADR-010).
 - **SR-4:** the build also refuses any `eval` reference (direct or indirect) and any `Function` constructor use, with or without `new`, in every shipped bundle (hash worker, page scripts, CLI), which covers dependency code that ESLint does not lint.
 - **Section 13:** the published value for the footer build code is the release notes, generated by the build as `dist/RELEASE-NOTES.md` (the code next to the `SHA256SUMS` lines). The code covers the bundles, stylesheet, page template and both CSPs.
-- `VerifyReport` has an extra optional `pendingCalendars`; `UpgradeResult` lists calendars that were skipped.
+- `VerifyReport` has extra optional `pendingCalendars`, `bitcoin.blockHash`, `bitcoin.headerHex` (the agreed raw header, 160 hex characters), `sourcesFailed` (explorers that gave no usable answer) and `sourcesDisagreeing` (explorers grouped by the block they reported); none of them affects the verdict. `UpgradeResult` lists calendars that were skipped.
 

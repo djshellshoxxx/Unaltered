@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import fc from 'fast-check';
 import { describe, expect, it } from 'vitest';
 import { concat, fromHex, toHex, writeVaruint } from '../../src/core/bytes';
-import { collectAttestations, parseProof, parseTimestampBody, serializeProof } from '../../src/core/ots/codec';
+import { collectAttestations, mergeTree, parseProof, parseTimestampBody, serializeProof } from '../../src/core/ots/codec';
 import { ATT_BITCOIN, ATT_PENDING, HEADER_MAGIC, LIMITS } from '../../src/core/ots/types';
 
 const dir = 'tests/fixtures/ots';
@@ -66,6 +66,32 @@ describe('codec vs reference fixtures (python-opentimestamps)', () => {
     expect(res[files[1]!].attestations.filter((a: any) => a.type === 'bitcoin')[0].height).toBe(358391);
     expect(res[files[0]!].attestations[0].commitment).toBe(expected['pending.ots'].commitment);
   });
+
+  (configuredPython || hasReferencePython ? it : it.skip)('agrees with the reference on random, merged and damaged receipts', () => {
+    const lines = execFileSync(referencePython, ['-I', 'tests/differential/random_receipts.py', '20261224', '1500'], { encoding: 'utf8', maxBuffer: 256 * 1024 * 1024 }).trim().split('\n');
+    const seen: Record<string, number> = {};
+    for (const line of lines) {
+      const c = JSON.parse(line) as { kind: string; raw: string; other?: string; canon: string | null };
+      let ours: string | null = null;
+      let refusal = '';
+      try {
+        const p = parseProof(fromHex(c.raw));
+        if (c.other) mergeTree(p.root, parseProof(fromHex(c.other)).root);
+        ours = toHex(serializeProof(p));
+      } catch (e) {
+        refusal = (e as Error).message;
+      }
+      const outcome = ours === null ? (c.canon === null ? 'both refuse' : 'only we refuse') : c.canon === null ? 'only we accept' : 'both accept';
+      seen[`${c.kind}: ${outcome}`] = (seen[`${c.kind}: ${outcome}`] ?? 0) + 1;
+      if (outcome === 'both accept') expect(ours).toBe(c.canon);
+      // Deliberately stricter (SPEC section 6, SR-12): unsupported operations and attestations, and repeated operations.
+      if (outcome === 'only we refuse') expect(refusal).toMatch(/does not support|not supported|unknown attestation type|repeats an operation/);
+    }
+    expect(seen).toMatchObject({ 'valid: both accept': 1500, 'merge: both accept': 1500 });
+    expect(seen).not.toHaveProperty(['damaged: only we accept']);
+    expect(seen['damaged: both refuse']).toBeGreaterThan(1000);
+    expect(seen['damaged: both accept']).toBeGreaterThan(500);
+  }, 60_000);
 });
 
 describe('codec rejects hostile input (SR-9, SR-10)', () => {

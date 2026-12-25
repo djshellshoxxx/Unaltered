@@ -12,10 +12,12 @@ import { mountVerify, type VerifyView } from './ui/views/verify';
 function frameBust(): boolean {
   // A meta CSP cannot set frame-ancestors (SR-1), so refuse to run inside someone else's page.
   if (window.top !== window.self) {
+    // The rest of the static page is never translated here and leads nowhere useful inside a frame.
+    for (const n of document.querySelectorAll('#skip, header, footer, #site-intro, #site-guide')) n.remove();
     const main = document.getElementById('app');
     if (main) {
       clear(main);
-      main.appendChild(el('p', { class: 'error', role: 'alert' }, 'This page is running inside another page, which is not safe. Open it directly in its own tab.'));
+      main.appendChild(el('p', { class: 'error', role: 'alert' }, t('common.framed')));
     }
     return true;
   }
@@ -23,9 +25,11 @@ function frameBust(): boolean {
 }
 
 function start(): void {
+  // Language first: the frame refusal below must be readable too.
+  setLang(detectLang(navigator.languages ?? [navigator.language]));
+  document.documentElement.lang = t('lang.code');
   if (frameBust()) return;
   installOfflineFavicon();
-  setLang(detectLang(navigator.languages ?? [navigator.language]));
   const indicator = document.getElementById('network-capability');
   const refreshNetwork = (): void => {
     if (indicator) indicator.textContent = networkCapabilityText(navigator.onLine);
@@ -51,6 +55,7 @@ function start(): void {
   let verifyView: VerifyView | null = null;
   let archiveTools: ArchiveToolsView | null = null;
   let pendingPrefill: string | null = null;
+  let seenBadLink: string | null = null;
 
   function renderChrome(): void {
     document.documentElement.lang = t('lang.code');
@@ -102,19 +107,21 @@ function start(): void {
   }
 
   function route(focus = true): void {
-    const { view, h } = parseHash(location.hash);
+    const { view, h, badLink } = parseHash(location.hash);
     const home = !location.hash;
     if (introduction) introduction.hidden = !home;
     // Every hashchange routes here. Back/Forward (or a language switch) to the same #h= is not a new link: applying
     // it again would replace a file the user chose since, clear its result and abort a running check.
     if (h && h !== pendingPrefill) {
       pendingPrefill = h;
+      seenBadLink = null;
       verifyView?.setPrefill(h);
-    } else if (!h && pendingPrefill !== null && /(?:^#?|[&?])h=/.test(location.hash)) {
-      // An invalid or conflicting share link must not leave a previous link's fingerprint available for Check.
-      // Ordinary tab navigation has no h= parameter and keeps the user's current verification state.
+    } else if (badLink && location.hash !== seenBadLink) {
+      // An invalid or conflicting share link is reported, and must not leave a previous link's fingerprint available
+      // for Check. Ordinary tab navigation has no h= parameter and keeps the user's current verification state.
+      seenBadLink = location.hash;
       pendingPrefill = null;
-      verifyView?.setPrefill(null);
+      verifyView?.setPrefill(null, true);
     }
     for (const v of VIEWS) {
       sections[v].hidden = v !== view;
@@ -123,6 +130,7 @@ function start(): void {
       else document.getElementById(`nav-${v}`)?.removeAttribute('aria-current');
     }
     if (view === 'settings' && focus) mountSettings(sections.settings, onLang);
+    if (view === 'stamp') stampView?.refreshSaveRows();
     document.title = home ? t('home.title') : `${t(`nav.${view}`)} · Unaltered`;
     if (focus) (home ? homeLink : sections[view].querySelector<HTMLElement>('h2'))?.focus();
   }

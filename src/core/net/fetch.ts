@@ -110,12 +110,59 @@ export async function netFetch(rawUrl: string, req: NetRequest = {}, overrides: 
     if (req.headers) init.headers = req.headers;
     if (req.body) init.body = req.body as BodyInit;
     res = await f(url.href, init);
-    const bytes = await readCapped(res, policy.maxBytes);
-    return { status: res.status, bytes };
+    const { status, ok } = res;
+    const bytes = await readCapped(res, policy.maxBytes).catch((e: unknown) => {
+      // A refusal is an answer even when its body breaks off: callers act on the status, and a 4xx must not be repeated.
+      if (ok || e instanceof UnalteredError || signal.aborted) throw e;
+      return new Uint8Array(0);
+    });
+    return { status, bytes };
   } catch (e) {
     if (e instanceof UnalteredError) throw e;
     if (req.signal?.aborted) throw new UnalteredError('ABORTED', 'Cancelled.');
     if (timeout.aborted) throw new UnalteredError('NET_TIMEOUT', 'A server took too long to answer.');
     throw new UnalteredError('NET_FAILED', 'Could not reach a server.');
   }
+}
+
+/** Pause before the one repeated attempt: long enough for a dropped connection or a restarting server to recover. */
+export const RETRY_DELAY_MS = 500;
+
+function pause(ms: number, signal?: AbortSignal): Promise<void> {
+  return new Promise((resolve, reject) => {
+    const stop = (): void => {
+      clearTimeout(timer);
+      reject(new UnalteredError('ABORTED', 'Cancelled.'));
+    };
+    const timer = setTimeout(() => {
+      signal?.removeEventListener('abort', stop);
+      resolve();
+    }, ms);
+    if (signal?.aborted) stop();
+    else signal?.addEventListener('abort', stop, { once: true });
+  });
+}
+
+/**
+ * netFetch, repeated at most once after a dropped connection or a 5xx answer. Only for requests that are safe to send
+ * twice. Both attempts share one `timeoutMs`, so the longest wait does not grow; a timeout has used it up and is final.
+ */
+export async function netFetchRetry(rawUrl: string, req: NetRequest = {}, overrides: Partial<NetPolicy> = {}): Promise<NetResponse> {
+  const start = performance.now();
+  let first: NetResponse | UnalteredError;
+  try {
+    first = await netFetch(rawUrl, req, overrides);
+    if (first.status < 500) return first;
+  } catch (e) {
+    if (!(e instanceof UnalteredError) || e.code !== 'NET_FAILED') throw e;
+    first = e;
+  }
+  const left = Math.floor((overrides.timeoutMs ?? DEFAULT_POLICY.timeoutMs) - (performance.now() - start) - RETRY_DELAY_MS);
+  if (left < RETRY_DELAY_MS) {
+    // Too short for a fair second attempt: its timeout would only hide what went wrong first.
+    if (first instanceof UnalteredError) throw first;
+    return first;
+  }
+  await pause(RETRY_DELAY_MS, req.signal);
+  return netFetch(rawUrl, req, { ...overrides, timeoutMs: left });
 }

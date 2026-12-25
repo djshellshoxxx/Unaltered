@@ -43,6 +43,8 @@ export class FElement extends FNode {
   dispatch(t: string): void { for (const l of this.listeners.get(t) ?? []) l({ target: this, preventDefault() {} }); }
   contains(n: FNode | null): boolean { for (let x = n; x; x = x.parentNode) if (x === this) return true; return false; }
   focus(): void { if (!this.disabled && this.isConnected) doc.activeElement = this; }
+  /** Without a pointer, all focus is keyboard focus. */
+  matches(sel: string): boolean { return sel === ':focus-visible' ? doc.activeElement === this : matches(this, sel); }
   get classList(): { contains(c: string): boolean; add(c: string): void; remove(c: string): void } {
     return {
       contains: (c) => this.className.split(/\s+/).includes(c),
@@ -63,6 +65,8 @@ export class FElement extends FNode {
 function matches(e: FElement, sel: string): boolean {
   if (sel.startsWith('.')) return e.classList.contains(sel.slice(1));
   if (sel.startsWith('#')) return e.getAttribute('id') === sel.slice(1);
+  const attribute = /^\[([\w-]+)="([^"]*)"\]$/.exec(sel);
+  if (attribute) return e.getAttribute(attribute[1]!) === attribute[2];
   return e.tagName === sel.toUpperCase();
 }
 
@@ -76,11 +80,12 @@ export const doc = {
 
 export function installFakeDom(): () => void {
   const g = globalThis as Record<string, unknown>;
-  const prev = { document: g.document, Node: g.Node, location: g.location };
+  const prev = { document: g.document, Node: g.Node, location: g.location, window: g.window };
   doc.body = new FElement('BODY');
   doc.activeElement = null;
   g.document = doc;
   g.Node = FNode;
+  g.window = new EventTarget();
   g.location = { protocol: 'https:', origin: 'https://x.test', pathname: '/', hash: '' };
   return () => {
     for (const [k, v] of Object.entries(prev)) {

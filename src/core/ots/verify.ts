@@ -4,7 +4,7 @@ import { equalBytes, toHex } from '../bytes';
 import { UnalteredError } from '../errors';
 import { DEFAULT_EXPLORERS, DEFAULT_MIN_EXPLORERS } from '../net/allowlist';
 import type { NetPolicy } from '../net/fetch';
-import { esploraSource, headerQuorum, type HeaderSource } from './bitcoin';
+import { blockTimeUtc, esploraSource, headerQuorum, type HeaderSource } from './bitcoin';
 import { collectAttestations, parseProof, serializeProof } from './codec';
 import { LIMITS, type DetachedProof } from './types';
 
@@ -23,13 +23,22 @@ export const defaultVerifyConfig = (net?: Partial<NetPolicy>): VerifyConfig => (
 
 export interface VerifyReport {
   state: VerifyState;
-  bitcoin?: { height: number; blockTimeUtc: string; blockHash: string; sourcesAgreeing: string[] };
+  bitcoin?: {
+    height: number;
+    blockTimeUtc: string;
+    blockHash: string;
+    sourcesAgreeing: string[];
+    /** The raw 80-byte header the sources agreed on, as 160 lowercase hex characters. */
+    headerHex?: string;
+  };
   detail: string;
   /** Calendars named in still-pending attestations. */
   pendingCalendars?: string[];
+  /** Explorers that gave no usable answer about the block this result rests on. Absent when all of them did. */
+  sourcesFailed?: string[];
+  /** SOURCES_DISAGREE only: the explorers grouped by the block they reported. */
+  sourcesDisagreeing?: { hosts: string[]; blockHash: string }[];
 }
-
-const iso = (unixSeconds: number): string => new Date(unixSeconds * 1000).toISOString().replace('.000Z', 'Z');
 
 function classify(e: unknown): VerifyReport {
   if (e instanceof UnalteredError && e.code === 'ABORTED') throw e;
@@ -66,33 +75,49 @@ async function verifyParsed(fileDigest: Uint8Array, proof: DetachedProof, cfg: V
 
   const distinct = new Set(bitcoin.map((b) => `${(b.attestation as { height: number }).height}:${toHex(b.node.msg)}`));
   if (distinct.size > LIMITS.maxDistinctBitcoin) return { state: 'INVALID_PROOF', detail: 'The receipt contains an implausible number of Bitcoin attestations.' };
-  let best: VerifyReport | null = null;
-  const rank = (s: VerifyState): number => (s === 'VERIFIED' ? 4 : s === 'SOURCES_DISAGREE' ? 3 : s === 'UNREACHABLE' ? 2 : 1);
-  // Check each distinct (height, commitment) once.
-  const seen = new Set<string>();
+  // One lookup per height, however many commitments claim it; at most one of them can be that block's Merkle root.
+  const claims = new Map<number, Uint8Array[]>();
   for (const { node, attestation } of bitcoin) {
-    if (attestation.kind !== 'bitcoin') continue;
-    const key = `${attestation.height}:${toHex(node.msg)}`;
-    if (seen.has(key)) continue;
-    seen.add(key);
-    const q = await headerQuorum(cfg.sources, attestation.height, cfg.minSources, cfg.signal);
-    let rep: VerifyReport;
-    if (q.state === 'disagree') {
-      rep = { state: 'SOURCES_DISAGREE', detail: 'The block explorers gave different answers. Do not trust this result; verify with your own Bitcoin node.' };
-    } else if (q.state === 'unreachable') {
-      rep = { state: 'UNREACHABLE', detail: `Could not reach enough independent block explorers (${q.got} answered, at least ${q.need} needed). Try again, or verify with your own Bitcoin node.` };
-    } else if (!equalBytes(q.header.merkleRoot, node.msg)) {
-      rep = { state: 'INVALID_PROOF', detail: 'The receipt does not lead to the Bitcoin block it claims.' };
-    } else {
-      rep = {
-        state: 'VERIFIED',
-        bitcoin: { height: attestation.height, blockTimeUtc: iso(q.header.time), blockHash: q.header.hashHex, sourcesAgreeing: q.agreeing },
-        detail: 'The file matches the receipt and the receipt is anchored in the Bitcoin blockchain.',
-      };
-    }
-    if (!best || rank(rep.state) > rank(best.state) || (rep.state === 'VERIFIED' && best.state === 'VERIFIED' && rep.bitcoin!.height < best.bitcoin!.height)) best = rep;
+    if (attestation.kind === 'bitcoin') claims.set(attestation.height, [...(claims.get(attestation.height) ?? []), node.msg]);
   }
-  return best!;
+  const check = (height: number): Promise<VerifyReport> => checkBlock(height, claims.get(height)!, cfg);
+  const [earliest, ...later] = [...claims.keys()].sort((a, b) => a - b);
+  // Nothing outranks a match in the earliest block, so the others are looked up, all at once, only without one.
+  const reports = [await check(earliest!)];
+  if (reports[0]!.state !== 'VERIFIED') reports.push(...(await Promise.all(later.map(check))));
+  // A source may ignore the signal; a cancelled verification still has no result.
+  if (cfg.signal?.aborted) throw new UnalteredError('ABORTED', 'Cancelled.');
+  // In ascending height, so the earliest block wins among equals whatever order the answers arrived in.
+  return reports.reduce((best, r) => (RANK[r.state] > RANK[best.state] ? r : best));
+}
+
+const RANK: Record<VerifyState, number> = { VERIFIED: 4, SOURCES_DISAGREE: 3, UNREACHABLE: 2, INVALID_PROOF: 1, PENDING: 0, NO_MATCH_FILE: 0 };
+
+/** Compare the commitments that claim one height with the header the sources agree on for it. */
+async function checkBlock(height: number, commitments: readonly Uint8Array[], cfg: VerifyConfig): Promise<VerifyReport> {
+  const q = await headerQuorum(cfg.sources, height, cfg.minSources, cfg.signal);
+  const failed = q.failures.length > 0 ? { sourcesFailed: q.failures } : {};
+  if (q.state === 'disagree') {
+    return {
+      state: 'SOURCES_DISAGREE',
+      detail: 'The block explorers gave different answers. Do not trust this result; verify with your own Bitcoin node.',
+      sourcesDisagreeing: q.groups.map((g) => ({ hosts: g.ids, blockHash: g.hashHex })),
+      ...failed,
+    };
+  }
+  if (q.state === 'unreachable') {
+    return { state: 'UNREACHABLE', detail: `Could not reach enough independent block explorers (${q.got} answered, at least ${q.need} needed). Try again, or verify with your own Bitcoin node.`, ...failed };
+  }
+  const { header } = q;
+  if (!commitments.some((c) => equalBytes(header.merkleRoot, c))) {
+    return { state: 'INVALID_PROOF', detail: 'The receipt does not lead to the Bitcoin block it claims.', ...failed };
+  }
+  return {
+    state: 'VERIFIED',
+    bitcoin: { height, blockTimeUtc: blockTimeUtc(header), blockHash: header.hashHex, sourcesAgreeing: q.agreeing, headerHex: toHex(header.raw) },
+    detail: 'The file matches the receipt and the receipt is anchored in the Bitcoin blockchain.',
+    ...failed,
+  };
 }
 
 export async function verify(fileDigest: Uint8Array, ots: Uint8Array, cfg: VerifyConfig): Promise<VerifyReport> {

@@ -31,7 +31,7 @@ beforeEach(() => {
 afterEach(() => { revokeAll(); restore(); setLang('en'); vi.clearAllMocks(); });
 
 async function run(overrides: Partial<UpgradeResult>, shown = t('upgrade.stillPending')): Promise<void> {
-  vi.mocked(upgrade).mockResolvedValue({ ots: bytes, status: 'pending', changed: false, unknownCalendars: [], calendars: [], ...overrides });
+  vi.mocked(upgrade).mockResolvedValue({ ots: bytes, status: 'pending', changed: false, bitcoinAdded: false, unknownCalendars: [], calendars: [], ...overrides });
   const picker = root.querySelector('#upgrade-receipt')!;
   picker.files = [{ name: 'pending.ots', size: bytes.length, arrayBuffer: async () => bytes.slice().buffer }];
   picker.dispatch('change');

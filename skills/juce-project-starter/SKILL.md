@@ -85,7 +85,7 @@ These are loaded from the template's `.env` when creating new projects:
 | `TEAM_ID` | `YOURTEAMID` | Apple Developer Team ID |
 | `APP_CERT` | Contains `"Your Name"` | Developer ID Application certificate |
 | `INSTALLER_CERT` | Contains `"Your Name"` | Developer ID Installer certificate |
-| `APP_SPECIFIC_PASSWORD` | `xxxx-xxxx-xxxx-xxxx` | Notarization password |
+| `APP_SPECIFIC_PASSWORD` | empty | Left empty by the generator: configure notarization credentials in the system keychain |
 | `GITHUB_USER` | `yourusername` | GitHub username for repo creation |
 
 ### Project Settings (generated per project)

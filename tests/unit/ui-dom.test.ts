@@ -131,14 +131,14 @@ describe('focus restoration follows each ancestor at its own position', () => {
     for (const b of root.all().filter((e) => e.tagName === 'BUTTON')) expect(doc.activeElement).not.toBe(b);
   });
 
-  it('keeps focus on the same list row when that row is still there', () => {
+  it('keeps focus on the same list row when an earlier row disappears', () => {
     const rows = (keys: string[]): unknown => el('ul', {}, ...keys.map((k) => el('li', { 'data-key': k }, el('span', {}, k), el('button', { type: 'button' }, `Remove ${k}`))));
     const root = mount();
     render(root, [rows(['a', 'b', 'c'])]);
     root.all().find((e) => e.textContent === 'Remove b')!.focus();
-    render(root, [rows(['a', 'b', 'c'])]);
-    expect(doc.activeElement!.textContent).toBe('Remove b');
-    expect(root.all()).toContain(doc.activeElement);
+    render(root, [rows(['b', 'c'])]);
+    expect(doc.activeElement).toBe(root.querySelector('button'));
+    expect(doc.activeElement?.textContent).toBe('Remove b');
   });
 });
 

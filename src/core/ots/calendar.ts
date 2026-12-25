@@ -4,7 +4,7 @@
 import { toHex } from '../bytes';
 import { UnalteredError, safeMessage } from '../errors';
 import { DEFAULT_CALENDARS, DEFAULT_MIN_CALENDARS } from '../net/allowlist';
-import { netFetch, type NetPolicy } from '../net/fetch';
+import { netFetch, netFetchRetry, type NetPolicy, type NetResponse } from '../net/fetch';
 import { collectAttestations, mergeTree, mergeTrees, parseProof, parseTimestampBody, serializeProof, type Leaf } from './codec';
 import { probeLiveness, type CalendarLiveness } from './liveness';
 import { applyOp } from './ops';
@@ -24,6 +24,31 @@ export interface StampConfig {
    * its recorded public canary commitment. Off by default; the browser Verify view turns it on.
    */
   liveness?: boolean;
+  /** Upgrade only: pass the same session for every receipt of one run, so equal lookups are sent once. */
+  session?: UpgradeSession;
+}
+
+/**
+ * Transport shared by one run over several receipts. Files stamped together commit to one Merkle tip, so without this
+ * each receipt would repeat the same calendar requests. Replies are still parsed and checked per receipt. A failed or
+ * pending reply is shared too: start a new session to ask again. Use one abort signal and one network policy per
+ * session, because a shared request runs under those of the receipt that started it.
+ */
+export interface UpgradeSession {
+  readonly replies: Map<string, Promise<NetResponse>>;
+  readonly liveness: Map<string, Promise<CalendarLiveness>>;
+}
+
+export const createUpgradeSession = (): UpgradeSession => ({ replies: new Map(), liveness: new Map() });
+
+function shared<T>(cache: Map<string, Promise<T>> | undefined, key: string, start: () => Promise<T>): Promise<T> {
+  const known = cache?.get(key);
+  if (known) return known;
+  const started = start();
+  cache?.set(key, started);
+  // A cancelled request says nothing about the calendar, so it must not answer for later receipts.
+  if (cache) started.catch((e: unknown) => { if (e instanceof UnalteredError && e.code === 'ABORTED' && cache.get(key) === started) cache.delete(key); });
+  return started;
 }
 
 export const defaultStampConfig = (): StampConfig => ({ calendars: DEFAULT_CALENDARS, minAccepted: DEFAULT_MIN_CALENDARS });
@@ -58,6 +83,9 @@ export interface BatchStampResult {
 export const MAX_STAMP_FILES = 50;
 
 const ACCEPT = { Accept: 'application/vnd.opentimestamps.v1' };
+
+/** False for a calendar that this app never contacts, whatever a receipt says (SPEC section 6). */
+export const isBuiltInCalendar = (uri: string): boolean => DEFAULT_CALENDARS.includes(normBase(uri));
 
 function normBase(u: string): string {
   try {
@@ -139,7 +167,8 @@ export async function stampBatch(digests: Uint8Array[], cfg: StampConfig): Promi
   const results: CalendarResult[] = await Promise.all(
     [...distinct.values()].map(async (b): Promise<CalendarResult> => {
       try {
-        const res = await netFetch(`${b}/digest`, { method: 'POST', body: tip.msg, headers: ACCEPT, signal: cfg.signal }, cfg.net);
+        // Safe to repeat: the same blinded commitment again yields another equally valid promise from the same calendar.
+        const res = await netFetchRetry(`${b}/digest`, { method: 'POST', body: tip.msg, headers: ACCEPT, signal: cfg.signal }, cfg.net);
         if (res.status !== 200) throw new UnalteredError('NET_HTTP', `The server answered with status ${res.status}.`);
         const ts = parseTimestampBody(res.bytes, tip.msg);
         if (ts.attestations.length === 0 && ts.children.length === 0) throw new UnalteredError('PROOF_MALFORMED', 'The server sent an empty answer.');
@@ -176,9 +205,17 @@ export function proofStatus(proof: DetachedProof): ProofStatus {
   return collectAttestations(proof.root).some((l) => l.attestation.kind === 'bitcoin') ? 'bitcoin-confirmed' : 'pending';
 }
 
+const bitcoinClaims = (proof: DetachedProof): string[] =>
+  collectAttestations(proof.root).flatMap(({ node, attestation: a }) => (a.kind === 'bitcoin' ? [`${a.height}:${toHex(node.msg)}`] : []));
+
 export interface UpgradeResult {
   ots: Uint8Array;
   changed: boolean;
+  /**
+   * A Bitcoin claim (block height and Merkle root) that the input lacked; not verified. False when only a pending entry was
+   * dropped, or when a further path leads to a block the receipt already named.
+   */
+  bitcoinAdded: boolean;
   status: ProofStatus;
   /** Pending calendars that are not on the allowlist and so were not contacted. */
   unknownCalendars: string[];
@@ -208,7 +245,9 @@ export async function upgrade(ots: Uint8Array, cfg: StampConfig): Promise<Upgrad
         return;
       }
       try {
-        const res = await netFetch(`${base}/timestamp/${toHex(msg)}`, { headers: ACCEPT, signal: cfg.signal }, cfg.net);
+        const url = `${base}/timestamp/${toHex(msg)}`;
+        // Not repeated: in a browser every normal pending reply is a NET_FAILED (ADR-014), and nothing is lost by asking later.
+        const res = await shared(cfg.session?.replies, url, () => netFetch(url, { headers: ACCEPT, signal: cfg.signal }, cfg.net));
         if (res.status === 404) {
           calendars.push({ url: base, ok: true, error: 'Not yet confirmed.' });
           return;
@@ -238,7 +277,7 @@ export async function upgrade(ots: Uint8Array, cfg: StampConfig): Promise<Upgrad
   // R1 (ADR-014): only a still-pending receipt needs the reachable-versus-blocked hint. At most one canary per calendar.
   if (cfg.liveness === true && proofStatus(proof) === 'pending') {
     const unreadable = [...new Set(calendars.filter((c) => c.unreadable === true).map((c) => c.url))];
-    const found = await Promise.all(unreadable.map(async (url) => [url, await probeLiveness(url, { net: cfg.net, signal: cfg.signal })] as const));
+    const found = await Promise.all(unreadable.map(async (url) => [url, await shared(cfg.session?.liveness, url, () => probeLiveness(url, { net: cfg.net, signal: cfg.signal }))] as const));
     const byUrl = new Map(found);
     for (const c of calendars) {
       const state = c.unreadable === true ? byUrl.get(c.url) : undefined;
@@ -248,9 +287,11 @@ export async function upgrade(ots: Uint8Array, cfg: StampConfig): Promise<Upgrad
 
   // Compare against the canonical re-serialisation of the input so a receipt written by another tool with a different
   // (but equivalent) ordering is not reported as changed.
-  const before = toHex(serializeProof(parseProof(ots)));
+  const original = parseProof(ots);
+  const claimed = new Set(bitcoinClaims(original));
+  const before = toHex(serializeProof(original));
   const out = serializeProof(proof);
   const changed = toHex(out) !== before;
-  return { ots: out, changed, status: proofStatus(proof), unknownCalendars: [...unknown], calendars };
+  return { ots: out, changed, bitcoinAdded: bitcoinClaims(proof).some((c) => !claimed.has(c)), status: proofStatus(proof), unknownCalendars: [...unknown], calendars };
 }
 
