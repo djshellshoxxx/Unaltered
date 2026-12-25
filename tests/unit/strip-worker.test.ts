@@ -2,11 +2,12 @@
 import { getEventListeners } from 'node:events';
 import fc from 'fast-check';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { concat } from '../../src/core/bytes';
 import { stripMetadata } from '../../src/core/strip';
 import { cleanBytes, type CleanFormat } from '../../src/core/strip/clean';
 import { cleanInWorker, readCleanResult, WORKER_STARTUP_MS } from '../../src/core/strip/worker-client';
 import { makeMp3, makeWav } from '../helpers/audio';
-import { makeJpeg, makePng } from '../helpers/images';
+import { chunk, makeJpeg, makePng } from '../helpers/images';
 
 class FakeWorker {
   onmessage: ((event: { data: unknown }) => void) | null = null;
@@ -184,6 +185,49 @@ describe('stripMetadata with a worker', () => {
     controller.abort();
     await expect(pending).rejects.toMatchObject({ code: 'ABORTED' });
     expect(state.terminated()).toBe(1);
+  });
+});
+
+describe('handing a large cleaned file to the page', () => {
+  // WebKit copies the bytes given to a Blob on the page's thread, so the size of one copy is the length of one pause.
+  const PIECE = 8 * 1024 * 1024;
+  // The cleaner checks lengths and checksums only, so the picture data can be a pattern that shows any misplaced piece.
+  const large = concat(Uint8Array.of(0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a), chunk('IHDR', Uint8Array.of(0, 0, 0, 1, 0, 0, 0, 1, 8, 2, 0, 0, 0)),
+    chunk('IDAT', Uint8Array.from({ length: 2 * PIECE + 6 }, (_, i) => i * 31 + (i >>> 16))), chunk('IEND'));
+
+  it('copies it in pieces, with a task between them, and keeps every byte', async () => {
+    const events: string[] = [];
+    const NativeBlob = Blob;
+    vi.stubGlobal('Blob', class extends NativeBlob {
+      constructor(parts: BlobPart[], options?: BlobPropertyBag) {
+        super(parts, options);
+        const bytes = parts.reduce((sum, part) => sum + (part instanceof NativeBlob ? 0 : (part as Uint8Array).byteLength), 0);
+        events.push(bytes ? `copy ${bytes <= PIECE ? 'piece' : bytes}` : 'join');
+      }
+    });
+    const input = new NativeBlob([large as BlobPart]);
+    const tasks = setInterval(() => events.push('task'), 0);
+    const out = await stripMetadata(input).finally(() => clearInterval(tasks));
+    expect(events.filter((e) => e !== 'task')).toEqual(['copy piece', 'copy piece', 'copy piece', 'join']);
+    const expected = cleanBytes('png', large);
+    if (out.kind !== 'cleaned' || expected.kind !== 'cleaned') throw new Error('not cleaned');
+    expect(out.output.type).toBe('image/png');
+    expect(Buffer.from(await out.output.arrayBuffer()).equals(Buffer.from(expected.output))).toBe(true);
+  });
+
+  it('stops between two pieces when cancelled', async () => {
+    const NativeBlob = Blob;
+    const cancel = new AbortController();
+    let copies = 0;
+    vi.stubGlobal('Blob', class extends NativeBlob {
+      constructor(parts: BlobPart[], options?: BlobPropertyBag) {
+        super(parts, options);
+        copies++;
+        cancel.abort();
+      }
+    });
+    await expect(stripMetadata(new NativeBlob([large as BlobPart]), cancel.signal)).rejects.toMatchObject({ code: 'ABORTED' });
+    expect(copies).toBe(1);
   });
 });
 

@@ -17,7 +17,7 @@ const text = (s: string): Uint8Array => new TextEncoder().encode(s);
 const METADATA = [segment(0xe1, exifPayload({ gps: true })), segment(0xfe, text('SECRET-COMMENT'))];
 
 interface CleaningLog { requests: number; replies: string[]; terminated: number }
-type LogWindow = Window & { __cleaning?: CleaningLog };
+type LogWindow = Window & { __cleaning?: CleaningLog; __hashing?: boolean };
 
 /** Counts cleaning requests and their replies. The hash worker's messages have other types. Holds no file data. */
 function recordCleaning(): void {
@@ -34,6 +34,7 @@ function recordCleaning(): void {
     }
     override postMessage(message: unknown, options?: StructuredSerializeOptions | Transferable[]): void {
       if ((message as { type?: unknown } | null)?.type === 'clean') { cleaning.add(this); log.requests++; }
+      else (window as LogWindow).__hashing = true;
       super.postMessage(message, Array.isArray(options) ? { transfer: options } : options);
     }
     override terminate(): void {
@@ -127,7 +128,7 @@ test('the page keeps responding while a large picture is cleaned', async ({ page
     await writeFile(path, png);
     await page.addInitScript(recordCleaning);
     await page.addInitScript(() => {
-      // Longest time the page's thread was unavailable from the cleaning request until it had taken over the answer.
+      // Longest time the page's thread was unavailable from the cleaning request until the cleaned copy went to hashing.
       const w = window as LogWindow & { __longest?: number; __cleaningMs?: number };
       let last = 0;
       let start = 0;
@@ -138,7 +139,7 @@ test('the page keeps responding while a large picture is cleaned', async ({ page
           if (log.requests > 0) start = now;
         } else if (w.__cleaningMs === undefined) {
           w.__longest = Math.max(w.__longest ?? 0, now - last);
-          if (log.terminated > 0) w.__cleaningMs = now - start;
+          if (w.__hashing) w.__cleaningMs = now - start;
         }
         last = now;
         setTimeout(tick, 0);
@@ -154,8 +155,9 @@ test('the page keeps responding while a large picture is cleaned', async ({ page
     });
     console.log(`strip-worker responsiveness ${JSON.stringify(timing)}`);
     expect(await cleaningLog(page)).toEqual({ requests: 1, replies: ['ready', 'done'], terminated: 1 });
-    // On the page's thread the longest gap would be the whole cleaning time.
-    expect(timing.longest).toBeLessThan(Math.max(100, timing.cleaning / 3));
+    // On the page's thread the longest gap would be the whole cleaning time. In WebKit it was 27 to 34 % of it while the
+    // cleaned bytes became a Blob in one piece.
+    expect(timing.longest).toBeLessThan(Math.max(100, timing.cleaning / 5));
   } finally {
     await rm(directory, { recursive: true, force: true });
   }
